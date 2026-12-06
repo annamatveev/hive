@@ -1045,7 +1045,18 @@ TEMPLATE = r"""<!DOCTYPE html>
   .when.editable { cursor: pointer; } .when.editable:hover { box-shadow: inset 0 0 0 1px var(--line2); }
   .when.add-date { opacity: 0; color: var(--faint); background: transparent; border: 1px dashed var(--line2); }
   .task:hover .when.add-date { opacity: 1; }
-  .date-pick { position: absolute; opacity: 0; border: 0; padding: 0; margin: 0; z-index: 2; }
+  .cal { position: fixed; z-index: 40; width: 236px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-up); padding: 10px; font-size: 12.5px; }
+  .cal button { font: inherit; color: var(--ink); background: none; border: 0; cursor: pointer; border-radius: 6px; }
+  .cal-head { display:flex; align-items:center; justify-content: space-between; margin-bottom: 6px; }
+  .cal-head b { font-size: 13px; } .cal-head button { width: 26px; height: 26px; font-size: 16px; color: var(--soft); }
+  .cal-head button:hover, .cal-grid button:hover, .cal-foot button:hover { background: var(--col); }
+  .cal-grid { display:grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
+  .cal-grid i { font-style: normal; font-size: 10.5px; color: var(--faint); padding: 2px 0 4px; }
+  .cal-grid button { height: 28px; }
+  .cal-grid button.now { color: var(--accent); font-weight: 700; }
+  .cal-grid button.on { background: var(--honey); color: #2b1d03; font-weight: 700; }
+  .cal-foot { display:flex; gap: 4px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+  .cal-foot button { padding: 4px 8px; color: var(--soft); } .cal-foot .clear { margin-left: auto; color: var(--warn); }
   .open { color: var(--faint); font-size: 11.5px; text-decoration: none; white-space: nowrap; }
   .open:hover { color: var(--accent); }
   .open.work { margin-left: auto; padding: 2px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--soft); font-size: 11.5px; font-weight: 600; }
@@ -1311,21 +1322,14 @@ function card(t, opts = {}) {
       w.classList.add("editable"); if (!w.title) w.title = "Click to change the date";
       w.onclick = e => {
         e.stopPropagation();
-        const inp = el("input"); inp.type = "date"; inp.className = "date-pick"; inp.value = t.due || "";
-        // sit exactly on top of the date chip, so the browser opens its picker right there
-        Object.assign(inp.style, { left: w.offsetLeft + "px", top: w.offsetTop + "px", width: w.offsetWidth + "px", height: w.offsetHeight + "px" });
-        w.after(inp);
-        inp.onchange = () => editTask(t, { due: inp.value || "" });
-        inp.onblur = () => inp.remove();
-        inp.onkeydown = k => k.stopPropagation();
-        try { inp.showPicker(); } catch (err) { inp.focus(); }
+        openCal(w, t.due || "", v => editTask(t, { due: v }));
       };
     }
   }
   if (t.archived) c.classList.add("archived");
   // a click anywhere on the card opens or closes its details (links inside still work as links)
   if (m) { c.classList.add("has-more"); c.onclick = e => {
-    if (e.target.closest("a, .editing, .date-pick, .when.editable")) return;
+    if (e.target.closest("a, .editing, .when.editable")) return;
     const d = c.querySelector(".details"); d.hidden = !d.hidden;
     c.classList.toggle("open", !d.hidden);
     const sm = c.querySelector(".seemore"); if (sm) sm.textContent = d.hidden ? "See more" : "See less";
@@ -1489,6 +1493,43 @@ function toast(msg) {
   const t = document.getElementById("toast"); t.textContent = msg; t.style.display = "block";
   clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = "none", 4000);
 }
+// A small calendar that opens right under the date you clicked (Hive's own, so it's always in place)
+let calEl = null;
+function closeCal() { if (calEl) { calEl.remove(); calEl = null; } }
+function openCal(anchor, value, onPick) {
+  closeCal();
+  const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  let view = value ? parse(value) : new Date(today);
+  view = new Date(view.getFullYear(), view.getMonth(), 1);
+  const cal = calEl = el("div", "cal");
+  cal.onclick = e => e.stopPropagation();
+  const draw = () => {
+    const y = view.getFullYear(), m = view.getMonth();
+    const first = (new Date(y, m, 1).getDay() + 6) % 7;  // weeks start on Monday
+    const n = new Date(y, m + 1, 0).getDate();
+    let cells = "";
+    for (let i = 0; i < first; i++) cells += `<span></span>`;
+    for (let d = 1; d <= n; d++) {
+      const v = iso(new Date(y, m, d));
+      cells += `<button data-v="${v}" class="${v === value ? "on" : ""}${v === iso(today) ? " now" : ""}">${d}</button>`;
+    }
+    cal.innerHTML = `<div class="cal-head"><button data-nav="-1" aria-label="Previous month">‹</button><b>${view.toLocaleDateString("en-US", { month: "long", year: "numeric" })}</b><button data-nav="1" aria-label="Next month">›</button></div>
+      <div class="cal-grid">${["M", "T", "W", "T", "F", "S", "S"].map(x => `<i>${x}</i>`).join("")}${cells}</div>
+      <div class="cal-foot"><button data-v="${iso(today)}">Today</button><button data-v="${iso(new Date(today.getTime() + DAY))}">Tomorrow</button>${value ? `<button data-v="" class="clear">Clear</button>` : ""}</div>`;
+    cal.querySelectorAll("[data-nav]").forEach(b => b.onclick = () => { view = new Date(y, m + +b.dataset.nav, 1); draw(); });
+    cal.querySelectorAll("[data-v]").forEach(b => b.onclick = () => { closeCal(); if (b.dataset.v !== value) onPick(b.dataset.v); });
+  };
+  draw();
+  document.body.appendChild(cal);
+  const r = anchor.getBoundingClientRect(), cw = cal.offsetWidth, ch = cal.offsetHeight;
+  let left = Math.min(Math.max(8, r.left), innerWidth - cw - 8);
+  let top = r.bottom + 6;
+  if (top + ch > innerHeight - 8) top = Math.max(8, r.top - ch - 6);  // not enough room below: open above
+  Object.assign(cal.style, { left: left + "px", top: top + "px" });
+}
+document.addEventListener("click", e => { if (calEl && !calEl.contains(e.target)) closeCal(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeCal(); }, true);
+window.addEventListener("scroll", closeCal, true);
 async function editTask(t, change) {
   try {
     const r = await fetch("/edit", { method: "POST", headers: { "Content-Type": "application/json" },
