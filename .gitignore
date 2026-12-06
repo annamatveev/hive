@@ -2,3 +2,5 @@ projects.json
 server.log
 __pycache__/
 .DS_Store
+.undo.json
+*.tmp

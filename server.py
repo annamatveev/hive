@@ -22,10 +22,57 @@ import time
 ROOT = pathlib.Path(os.environ.get("TASKS_ROOT", pathlib.Path.home()))
 HERE = pathlib.Path(__file__).resolve().parent
 # Your projects live in projects.json (kept off git); projects.example.json shows the shape.
-# Each entry: [name, folder under ROOT, colour].
+# Each entry: [name, folder under ROOT, colour] plus, optionally, the link to that project in Claude
+# (e.g. https://claude.ai/code/project/chan_...), which the "Open project" button then opens.
 _CONFIG = HERE / "projects.json"
-PROJECTS = [tuple(x) for x in json.loads(
+PROJECTS = [tuple(x[:3]) for x in json.loads(
     (_CONFIG if _CONFIG.exists() else HERE / "projects.example.json").read_text(encoding="utf-8"))]
+LINKS = {x[1]: x[3] for x in json.loads(
+    (_CONFIG if _CONFIG.exists() else HERE / "projects.example.json").read_text(encoding="utf-8"))
+    if len(x) > 3 and str(x[3]).startswith("https://")}
+# Any other TASKS.md one or two folders under ROOT shows up by itself (name = folder name).
+SKIP = {"Library", "Applications", "Pictures", "Movies", "Music", "Public", "node_modules", "venv", "dist", "build"}
+PALETTE = ["#b9532f", "#2f6fb9", "#3f8f5a", "#7a5bb5", "#b58a2f", "#2f9aa0", "#b5487a", "#5b6b7a"]
+_scan = {"at": 0.0, "found": []}
+
+
+def discover():
+    """Folders (relative to ROOT) that hold a TASKS.md, two levels deep. Cached for 10 seconds."""
+    if time.time() - _scan["at"] < 10:
+        return _scan["found"]
+    found = []
+
+    def ok(d):  # plain folder names only, so a strange name can't inject anything into the page
+        return d.is_dir() and not d.name.startswith(".") and d.name not in SKIP and re.fullmatch(r"[\w .-]+", d.name)
+
+    try:
+        for d in sorted(ROOT.iterdir()):
+            if not ok(d):
+                continue
+            if (d / "TASKS.md").is_file():
+                found.append(d.name)
+            try:
+                found += [f"{d.name}/{e.name}" for e in sorted(d.iterdir()) if ok(e) and (e / "TASKS.md").is_file()]
+            except OSError:
+                pass  # no permission to look inside
+    except OSError:
+        pass
+    _scan.update(at=time.time(), found=found)
+    return found
+
+
+def projects():
+    """projects.json first (your names and colours), then any newly found folder."""
+    known = {f for _, f, _ in PROJECTS}
+    out = list(PROJECTS)
+    for f in discover():
+        if f in known:
+            continue
+        name = pathlib.PurePosixPath(f).name.replace("-", " ").replace("_", " ")
+        name = name[:1].upper() + name[1:]
+        colour = PALETTE[int(hashlib.sha1(f.encode()).hexdigest(), 16) % len(PALETTE)]
+        out.append((name, f, colour))
+    return out
 MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 DATE_RE = re.compile(
     r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2})(?:\s*-\s*(\d{1,2}))?",
@@ -69,7 +116,7 @@ def parse_owner(rest):
 
 def parse_file(name, colour, path, today):
     tasks, section, current = [], "", None
-    for raw in path.read_text(encoding="utf-8").splitlines():
+    for i, raw in enumerate(path.read_text(encoding="utf-8").splitlines()):
         line = raw.rstrip()
         if line.startswith("## "):
             section, current = line[3:].strip(), None
@@ -83,7 +130,7 @@ def parse_file(name, colour, path, today):
             title = re.sub(r"\s*\(\d{4}-\d{2}-\d{2}\)\s*$", "", title.replace("~~", "").replace("**", ""))
             due, end, since = parse_dates(rest, today) if not done else (None, None, None)
             current = {
-                "project": name, "colour": colour, "section": section, "done": done,
+                "project": name, "colour": colour, "section": section, "done": done, "line": i, "raw": raw,
                 "title": title.strip(), "rest": rest.strip(), "owner": parse_owner(rest),
                 "due": due, "end": end, "since": since, "notes": [], "links": [],
                 "doneOn": (re.search(r"\d{4}-\d{2}-\d{2}", body) or [None])[0] if done else None,
@@ -100,8 +147,114 @@ def parse_file(name, colour, path, today):
     return tasks
 
 
+SECTIONS = ["Active", "In Progress", "Waiting On", "Someday", "Done"]
+UNDO_FILE = HERE / ".undo.json"  # last 30 changes, so Cmd/Ctrl+Z works even after a restart
+UNDO_LOCK = threading.Lock()
+
+
+def _undo_stack():
+    try:
+        return json.loads(UNDO_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+
+
+def _write(path, text):
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def undo_last():
+    """Put the file back the way it was before the last move from this page.
+    Refuses if the file was edited in between (by you or Claude), so nothing is lost."""
+    with UNDO_LOCK:
+        stack = _undo_stack()
+        if not stack:
+            raise LookupError("Nothing to undo.")
+        step = stack.pop()
+        path = pathlib.Path(step["path"])
+        if not path.exists() or path.read_text(encoding="utf-8") != step["after"]:
+            UNDO_FILE.write_text(json.dumps(stack), encoding="utf-8")
+            raise LookupError("Can't undo: that TASKS.md was changed after the move.")
+        _write(path, step["before"])
+        UNDO_FILE.write_text(json.dumps(stack), encoding="utf-8")
+        return f"Undone: {step['label']}"
+
+
+def move_task(project, line, raw, to):
+    """Move one task (and its indented notes) to another '## ' section of its TASKS.md.
+    Only that block changes. Moving to Done follows the house format: - [x] ~~Task~~ (date)."""
+    if to not in SECTIONS:
+        raise ValueError(f"unknown section {to!r}")
+    path = next((p for n, _, p in files() if n == project), None)
+    if path is None or not path.exists():
+        raise ValueError(f"no TASKS.md for {project!r}")
+    text = path.read_text(encoding="utf-8")
+    lines = text.split("\n")
+    if not (0 <= line < len(lines) and lines[line] == raw):  # file changed since the page loaded
+        hits = [i for i, l in enumerate(lines) if l == raw]
+        if len(hits) != 1:
+            raise LookupError("That task changed in the file. The page will refresh; try again.")
+        line = hits[0]
+    end = line + 1
+    while end < len(lines) and lines[end].startswith("  "):
+        end += 1
+    block = lines[line:end]
+    del lines[line:end]
+    if 0 < line < len(lines) and lines[line - 1].strip() == "" and lines[line].strip() == "":
+        del lines[line]  # don't leave a double blank line behind
+
+    m = TASK_RE.match(block[0].rstrip())
+    body = m.group(2).strip()
+    t = re.match(r"^\*\*(.+?)\*\*\s*(.*)$", body) or re.match(r"^~~(.+?)~~\s*(.*)$", body)
+    title, rest = (t.group(1), t.group(2)) if t else (body, "")
+    title = title.replace("~~", "").replace("**", "")
+    title = re.sub(r"\s*\(\d{4}-\d{2}-\d{2}\)\s*$", "", title).strip()
+    rest = re.sub(r"^\(\d{4}-\d{2}-\d{2}\)\s*", "", rest.strip())
+    rest = re.sub(r"^-\s*", "", rest).strip()
+    tail = f" - {rest}" if rest else ""
+    if to == "Done":
+        block[0] = f"- [x] ~~{title}~~ ({datetime.date.today().isoformat()}){tail}"
+    else:
+        block[0] = f"- [ ] **{title}**{tail}"
+
+    head = next((i for i, l in enumerate(lines) if l.strip() == f"## {to}"), None)
+    if head is None and to in ("In Progress", "Waiting On", "Someday"):
+        # put a missing section in its usual place: before the first section that comes after it
+        later = SECTIONS[SECTIONS.index(to) + 1:]
+        nxt = next((i for i, l in enumerate(lines) if l.strip() in {f"## {x}" for x in later}), None)
+        if nxt is not None:
+            lines[nxt:nxt] = [f"## {to}", ""]
+            head = nxt
+    if head is None:  # no such section yet: add it at the end
+        while lines and lines[-1].strip() == "":
+            lines.pop()
+        lines += ["", f"## {to}"]
+        head = len(lines) - 1
+        lines.append("")
+    stop = next((i for i in range(head + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    task_rows = [i for i in range(head + 1, stop) if TASK_RE.match(lines[i].rstrip())]
+    if to == "Done" and task_rows:
+        at = task_rows[0]  # newest done first
+    elif task_rows:
+        at = task_rows[-1] + 1
+        while at < stop and lines[at].startswith("  "):
+            at += 1
+    else:
+        at = head + 1
+    lines[at:at] = block
+    new = "\n".join(lines)
+    with UNDO_LOCK:
+        _write(path, new)
+        stack = _undo_stack()[-29:]
+        stack.append({"path": str(path), "before": text, "after": new, "label": f"moved \"{title}\" to {to}"})
+        UNDO_FILE.write_text(json.dumps(stack), encoding="utf-8")
+    return f"Moved \"{title}\" to {to}"
+
+
 def files():
-    return [(name, colour, ROOT / folder / "TASKS.md") for name, folder, colour in PROJECTS]
+    return [(name, colour, ROOT / folder / "TASKS.md") for name, folder, colour in projects()]
 
 
 def version():
@@ -129,7 +282,7 @@ def render():
     data = {
         "built": datetime.datetime.now().strftime("%H:%M"),
         "version": version(),
-        "projects": [{"name": n, "colour": c} for n, f, c in PROJECTS if (ROOT / f / "TASKS.md").exists()],
+        "projects": [{"name": n, "colour": c, "path": str(ROOT / f), "link": LINKS.get(f, "")} for n, f, c in projects() if (ROOT / f / "TASKS.md").exists()],
         "missing": missing,
         "tasks": tasks,
     }
@@ -138,6 +291,12 @@ def render():
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        # Only answer requests addressed to this Mac by name, so another website can't read
+        # the page through a DNS trick (DNS rebinding).
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0].lower()
+        if host not in ("localhost", "127.0.0.1"):
+            self.send_error(403)
+            return
         path = self.path.split("?", 1)[0]
         if path in ("/", "/index.html"):
             body, kind = render().encode(), "text/html; charset=utf-8"
@@ -149,6 +308,35 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", kind)
         self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        # Writes are only accepted from this page itself: right Host, right Origin, JSON body
+        # (a JSON body can't be sent by another site without the browser asking us first).
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0].lower()
+        origin = self.headers.get("Origin") or ""
+        port = self.server.server_address[1]
+        ok_origins = {f"http://localhost:{port}", f"http://127.0.0.1:{port}"}
+        if host not in ("localhost", "127.0.0.1") or origin not in ok_origins \
+                or not (self.headers.get("Content-Type") or "").startswith("application/json") \
+                or self.path not in ("/move", "/undo"):
+            self.send_error(403)
+            return
+        try:
+            req = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 100_000)) or b"{}")
+            if self.path == "/undo":
+                msg = undo_last()
+            else:
+                msg = move_task(str(req["project"]), int(req["line"]), str(req["raw"]), str(req["to"]))
+            code = 200
+        except LookupError as e:
+            code, msg = 409, str(e)
+        except Exception as e:
+            code, msg = 400, f"Couldn't move it: {e}"
+        body = msg.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.end_headers()
         self.wfile.write(body)
 
@@ -196,57 +384,122 @@ TEMPLATE = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>All projects: to-do</title>
+<title>All projects</title>
 <style>
-  :root { --bg:#f6f3ee; --card:#fffdf9; --ink:#2b2420; --soft:#7a6f66; --line:#e7dfd4; --warn:#b3261e; --ok:#3f8f5a; }
+  /* Calm paper board: warm neutrals, one ink colour, status shown by a thin coloured rule. */
+  :root {
+    --bg:#f3efe8; --surface:#fdfbf8; --col:#ebe5dc; --ink:#221e1a; --soft:#7b7168; --faint:#a39a90; --line:#e2dacd;
+    --warn:#c0392b; --ok:#2e7d4f; --amber:#b7791f; --slate:#7a8290; --anna:#c2185b; --claude:#d97757;
+    --shadow: 0 1px 2px rgba(60,40,20,.06), 0 1px 1px rgba(60,40,20,.04);
+    --shadow-up: 0 6px 18px rgba(60,40,20,.12);
+  }
   @media (prefers-color-scheme: dark) {
-    :root { --bg:#1b1917; --card:#252220; --ink:#efe9e2; --soft:#a79c92; --line:#36312d; --warn:#ff8a80; --ok:#8fd19e; }
+    :root {
+      --bg:#171513; --surface:#23201d; --col:#1d1b18; --ink:#f1ebe4; --soft:#a89d92; --faint:#7a7067; --line:#332e29;
+      --warn:#ff8a7a; --ok:#7fd1a0; --amber:#e3b05c; --slate:#9aa3b0; --anna:#f06292; --claude:#e8936f;
+      --shadow: 0 1px 2px rgba(0,0,0,.3); --shadow-up: 0 8px 22px rgba(0,0,0,.45);
+    }
   }
   * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Rubik, sans-serif; }
-  main { max-width: 860px; margin: 0 auto; padding: 20px 16px 60px; }
-  header h1 { font-size: 22px; margin: 0 0 2px; letter-spacing: -0.01em; }
+  body { margin:0; background:var(--bg); color:var(--ink); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Rubik, sans-serif; -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+  main { max-width: 880px; margin: 0 auto; padding: 28px 20px 60px; }
+  body.wide main { max-width: none; padding-left: 28px; padding-right: 28px; }
+  header { display:flex; align-items:flex-end; justify-content:space-between; gap: 20px; flex-wrap: wrap; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+  header h1 { font: 650 28px/1.1 ui-serif, "New York", Georgia, serif; margin: 0 0 6px; letter-spacing: -0.015em; }
   header p { margin: 0; color: var(--soft); font-size: 13px; }
-  .bar { display:flex; flex-wrap:wrap; gap:6px; margin: 16px 0 6px; }
-  .chip { border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:999px; padding:5px 11px; font-size:13px; cursor:pointer; user-select:none; }
-  .chip[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
-  .chip .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; vertical-align: 1px; }
-  .stats { display:flex; gap:10px; margin: 14px 0 4px; flex-wrap: wrap; }
-  .stat { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:8px 12px; min-width: 96px; }
-  .stat b { display:block; font-size: 20px; }
-  .stat span { color:var(--soft); font-size:12px; }
+  .stats { display:flex; gap: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 4px; box-shadow: var(--shadow); }
+  .stat { padding: 6px 14px; border-radius: 9px; text-align: left; min-width: 82px; }
+  .stat + .stat { border-left: 1px solid var(--line); border-radius: 0; }
+  .stat b { display:block; font-size: 20px; font-weight: 650; line-height: 1.15; }
+  .stat span { color:var(--soft); font-size: 11.5px; }
   .stat.warn b { color: var(--warn); }
-  section { margin-top: 22px; }
-  section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--soft); margin: 0 0 8px; }
-  section h2 small { font-weight: normal; text-transform: none; letter-spacing: 0; }
-  .task { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--c); border-radius:10px; padding:10px 12px; margin-bottom:8px; }
-  .row { display:flex; gap:8px; align-items: baseline; flex-wrap: wrap; }
-  .title { font-weight: 600; flex: 1 1 260px; }
-  .done .title { text-decoration: line-through; color: var(--soft); font-weight: 500; }
-  .meta { display:flex; gap:6px; flex-wrap: wrap; margin-top: 4px; font-size: 12.5px; color: var(--soft); }
-  .pill { border-radius: 6px; padding: 1px 7px; background: var(--bg); border: 1px solid var(--line); white-space: nowrap; }
-  .proj { color: var(--c); border-color: var(--c); }
-  .when { color: var(--ink); }
+  .toolbar { display:flex; flex-wrap: wrap; gap: 10px 18px; align-items:center; margin: 16px 0 4px; }
+  .bar { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  #views { gap: 14px; }
+  .seg { display:flex; align-items:center; background: var(--col); padding: 3px; border-radius: 10px; gap: 2px; }
+  .seg-label { font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); padding: 0 8px 0 6px; }
+  #views .chip { border: none; background: transparent; border-radius: 8px; padding: 5px 11px; color: var(--soft); }
+  #views .chip[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: var(--shadow); font-weight: 600; }
+  .chip { border:1px solid var(--line); background:var(--surface); color:var(--ink); border-radius:999px; padding:4px 11px; font: 13px/1.3 inherit; font-family: inherit; cursor:pointer; user-select:none; transition: background .12s, opacity .12s; }
+  #projects .chip[aria-pressed="false"] { opacity: .5; background: transparent; }
+  #owners .chip[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; vertical-align: 1px; }
+  .badge { display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px; border-radius:50%; font-size:10.5px; font-weight:700; color:#fff; flex: none; box-shadow: 0 0 0 2px var(--surface); }
+  .badge + .badge { margin-left: -9px; }
+  .badge.b-anna { background: var(--anna); } .badge.b-claude { background: var(--claude); }
+  .badge.big { width:28px; height:28px; font-size:12.5px; cursor:pointer; font-family: inherit; border: none; opacity:.4; margin-left: 0; box-shadow: none; transition: opacity .12s, transform .12s; }
+  .badge.big:hover { opacity: .75; }
+  .badge.big[aria-pressed="true"] { opacity:1; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ink); }
+  section { margin-top: 24px; }
+  h2 { font-size: 11.5px; font-weight: 650; text-transform: uppercase; letter-spacing: .08em; color: var(--soft); margin: 0 0 10px; display:flex; align-items:center; gap: 6px; }
+  h2 small { font-weight: 500; letter-spacing: 0; color: var(--faint); background: var(--surface); border-radius: 999px; padding: 0 7px; font-size: 11px; }
+  h2.foldable { cursor: pointer; user-select: none; }
+  h2.foldable:hover { color: var(--ink); }
+  .sub { font-size: 11px; font-weight: 600; letter-spacing: .04em; color: var(--faint); margin: 14px 2px 6px; display:flex; gap:6px; align-items:center; }
+  .sub::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+  .sub:first-of-type { margin-top: 2px; }
+  .sub.warn { color: var(--warn); }
+  .task { position: relative; background:var(--surface); border-radius:10px; padding:9px 11px 8px 14px; margin-bottom:7px; box-shadow: var(--shadow); border: 1px solid var(--line); transition: box-shadow .15s, transform .15s; }
+  .task::before { content:""; position:absolute; left:5px; top:9px; bottom:9px; width:3px; border-radius:3px; background: var(--c); }
+  .task:hover { box-shadow: var(--shadow-up); }
+  .task.has-more { cursor: pointer; }
+  .title { font-weight: 600; font-size: 13.5px; line-height: 1.35; }
+  .done .title { text-decoration: line-through; text-decoration-color: var(--faint); color: var(--soft); font-weight: 500; }
+  .meta { display:flex; gap:7px; align-items:center; margin-top: 6px; font-size: 12px; color: var(--soft); min-height: 20px; }
+  .meta .when { white-space: nowrap; }
+  .meta .proj { color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .over .when { color: var(--warn); font-weight: 600; }
   .today .when { color: var(--ok); font-weight: 600; }
-  details { margin-top: 6px; font-size: 13px; color: var(--soft); }
-  details ul { margin: 4px 0 0; padding-left: 18px; }
-  details a { color: var(--soft); }
-  .empty { color: var(--soft); font-size: 13px; padding: 4px 2px; }
-  footer { margin-top: 30px; color: var(--soft); font-size: 12px; }
+  .details { margin: 7px 0 0; padding: 7px 0 0 16px; border-top: 1px dashed var(--line); font-size: 12.5px; color: var(--soft); }
+  .details a { color: var(--soft); word-break: break-all; }
+  .empty { color: var(--faint); font-size: 12.5px; padding: 14px 4px; text-align: center; border: 1px dashed var(--line); border-radius: 10px; }
+  footer { margin-top: 30px; color: var(--faint); font-size: 12px; }
+  .cols { display:flex; gap:14px; align-items:flex-start; overflow-x:auto; padding: 2px 2px 10px; }
+  .cols section { flex: 0 0 300px; margin-top: 14px; background: var(--col); border-radius: 14px; padding: 12px 10px 6px; min-height: 140px; border-top: 3px solid var(--st, var(--line)); }
+  .cols section.folded { flex: 0 0 46px; padding: 12px 0; display:flex; justify-content:center; min-height: 260px; }
+  .cols section.folded h2 { writing-mode: vertical-rl; margin: 0; }
+  .st-active { --st: var(--ink); } .st-progress { --st: var(--claude); } .st-waiting { --st: var(--amber); } .st-someday { --st: var(--slate); } .st-done { --st: var(--ok); }
+  .lanes { display:grid; gap:8px; margin-top: 18px; overflow-x: auto; align-items: stretch; }
+  .lane-head { border-top: 3px solid var(--st, var(--line)); padding-top: 8px; }
+  .lane-head h2 { margin: 0; }
+  .lane-head.folded h2 { writing-mode: vertical-rl; }
+  .lane-name { font-weight: 650; font-size: 13.5px; padding: 10px 4px; display:flex; align-items:flex-start; }
+  .lane-name .dot { margin-top: 5px; }
+  .lane-cell { background: var(--col); border-radius: 12px; padding: 8px 8px 2px; min-height: 64px; }
+  .lane-cell .empty { border: none; padding: 8px; }
+  .lane-cell.folded { display:flex; align-items:flex-start; justify-content:center; color: var(--faint); font-size: 12px; cursor: pointer; padding-top: 12px; }
+  .task[draggable="true"] { cursor: grab; }
+  .task.dragging { opacity: .35; transform: rotate(1deg); }
+  .drop { outline: 2px dashed var(--soft); outline-offset: -3px; background: color-mix(in srgb, var(--col) 70%, var(--surface)); }
+  .open { color: var(--faint); font-size: 11.5px; text-decoration: none; white-space: nowrap; }
+  .open:hover { color: var(--claude); }
+  .quick { font-size: 12px; }
+  .open.work { margin-left: auto; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg);
+    color: var(--soft); font-size: 12px; font-weight: 600; }
+  .open.work:hover { background: var(--claude); border-color: var(--claude); color: #fff; }
+  .lane-name .open { font-weight: 500; display: inline-block; margin-top: 4px; }
+  .col-open { margin: -4px 0 10px; }
+  #toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 9px 16px; border-radius: 10px; font-size: 13px; display: none; box-shadow: var(--shadow-up); }
+  @media (max-width: 700px) { header { align-items: flex-start; } .stats { width: 100%; } .stat { flex: 1; min-width: 0; } }
 </style>
 </head>
 <body>
 <main>
   <header>
-    <h1>All projects: to-do</h1>
-    <p id="sub"></p>
+    <div>
+      <h1>All projects</h1>
+      <p id="sub"></p>
+    </div>
+    <div class="stats" id="stats"></div>
   </header>
-  <div class="bar" id="owners"></div>
-  <div class="bar" id="projects"></div>
-  <div class="stats" id="stats"></div>
+  <div class="toolbar">
+    <div class="bar" id="views"></div>
+    <div class="bar" id="owners"></div>
+    <div class="bar" id="projects"></div>
+  </div>
   <div id="groups"></div>
   <footer id="foot"></footer>
+  <div id="toast"></div>
 </main>
 <script>
 const DATA = /*DATA*/null;
@@ -258,78 +511,270 @@ const diff = s => Math.round((parse(s) - today) / DAY);
 function rel(n) {
   if (n === 0) return "today";
   if (n === 1) return "tomorrow";
-  if (n === -1) return "yesterday, overdue";
-  return n > 0 ? `in ${n} days` : `${-n} days ago, overdue`;
+  if (n === -1) return "yesterday";
+  return n > 0 ? `in ${n} days` : `${-n} days ago`;
 }
-const state = { owner: "All", projects: new Set(DATA.projects.map(p => p.name)) };
+const byDue = (a, b) => (a.due || "9999").localeCompare(b.due || "9999");
+const COLS = [["status", "By status"], ["date", "By date"], ["project", "By project"], ["list", "List"]];
+const LANES = [["project", "By project"], ["none", "None"]];
+const STATUS = [["Active", "Active"], ["In progress", "In Progress"], ["Waiting on", "Waiting On"], ["Someday", "Someday"], ["Done (last 7 days)", "Done"]];
+const ST_CLASS = { "Active": "st-active", "In progress": "st-progress", "Waiting on": "st-waiting", "Someday": "st-someday", "Done (last 7 days)": "st-done" };
+const OWNERS = { Anna: "A", Claude: "C" };
+const savedCols = localStorage.getItem("cols3"), savedLanes = localStorage.getItem("lanes3");
+const state = {
+  owner: "All", quick: false, projects: new Set(DATA.projects.map(p => p.name)),
+  cols: COLS.some(v => v[0] === savedCols) ? savedCols : "status",      // what the columns are
+  lanes: LANES.some(v => v[0] === savedLanes) ? savedLanes : "project", // rows across the board
+  folded: new Set(JSON.parse(localStorage.getItem("folded") || '["Someday", "Done (last 7 days)"]')),
+};
+const colourOf = Object.fromEntries(DATA.projects.map(p => [p.name, p.colour]));
+const pathOf = Object.fromEntries(DATA.projects.map(p => [p.name, p.path]));
+const linkOf = Object.fromEntries(DATA.projects.map(p => [p.name, p.link]));
+// One click opens a new Claude Code session in the project's folder (Claude desktop app link).
+// Claude asks you to confirm the folder; the prompt is only filled in, never sent by itself.
+function claudeLink(project, prompt) {
+  const q = prompt ? `&q=${encodeURIComponent(prompt)}` : "";
+  return `claude://code/new?folder=${encodeURIComponent(pathOf[project] || "")}${q}`;
+}
+function projectLink(project, prompt) {
+  const base = linkOf[project].replace(/^https:\/\/claude\.ai\//, "claude://claude.ai/");
+  return prompt ? `${base}?q=${encodeURIComponent(prompt)}` : base;
+}
+function openBtn(project, prompt, label, cls = "") {
+  if (prompt && linkOf[project])  // open the project itself; the task text is also copied, ready to paste
+    return `<a class="open ${cls}" href="${esc(projectLink(project, prompt))}" data-copy="${esc(prompt)}" title="Open ${esc(project)} in Claude (the task is copied, ready to paste)">${label} ↗</a>`;
+  if (!prompt && linkOf[project])  // the project's own place in Claude, when projects.json has its link
+    return `<a class="open" href="${esc(linkOf[project].replace(/^https:\/\/claude\.ai\//, "claude://claude.ai/"))}" title="Open ${esc(project)} in Claude" onclick="event.stopPropagation()">Open project ↗</a>`;
+  return `<a class="open ${cls}" href="${claudeLink(project, prompt)}" title="Open a Claude Code session in ${esc(project)}" onclick="event.stopPropagation()">${label || "Open in Claude"} ↗</a>`;
+}
 
+function el(tag, cls, html) { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
+function esc(s) { return s.replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c])); }
 function chip(label, pressed, onClick, colour) {
-  const b = document.createElement("button");
-  b.className = "chip"; b.setAttribute("aria-pressed", pressed);
-  b.innerHTML = (colour ? `<span class="dot" style="background:${colour}"></span>` : "") + label;
-  b.onclick = onClick; return b;
+  const b = el("button", "chip", (colour ? `<span class="dot" style="background:${colour}"></span>` : "") + esc(label));
+  b.setAttribute("aria-pressed", pressed); b.onclick = onClick; return b;
+}
+function badges(owner) {
+  return owner.map(o => `<span class="badge b-${o.toLowerCase()}" title="${o}">${OWNERS[o] || o[0]}</span>`).join("");
 }
 function renderBars() {
+  const v = document.getElementById("views"); v.innerHTML = "";
+  const group = (label, opts, key, store) => {
+    const g = el("div", "seg"); g.appendChild(el("span", "seg-label", label));
+    opts.forEach(([k, l]) => g.appendChild(chip(l, state[key] === k, () => { state[key] = k; localStorage.setItem(store, k); render(); })));
+    v.appendChild(g);
+  };
+  group("Columns", COLS, "cols", "cols3");
+  if (lanesOn() || ["status", "date"].includes(state.cols)) group("Swimlanes", LANES, "lanes", "lanes3");
+  // owner filter as round badges; click the active one again to show everyone
   const o = document.getElementById("owners"); o.innerHTML = "";
-  ["All", "Anna", "Claude"].forEach(w => o.appendChild(chip(w === "All" ? "Everyone" : w, state.owner === w, () => { state.owner = w; render(); })));
+  const all = chip("Everyone", state.owner === "All", () => { state.owner = "All"; render(); });
+  o.appendChild(all);
+  Object.keys(OWNERS).forEach(name => {
+    const b = el("button", `badge big b-${name.toLowerCase()}`, OWNERS[name]);
+    b.title = `Only ${name}'s tasks`; b.setAttribute("aria-label", b.title);
+    b.setAttribute("aria-pressed", state.owner === name);
+    b.onclick = () => { state.owner = state.owner === name ? "All" : name; render(); };
+    o.appendChild(b);
+  });
+  o.appendChild(chip("⚡ Quick ones", state.quick, () => { state.quick = !state.quick; render(); }));
   const p = document.getElementById("projects"); p.innerHTML = "";
   DATA.projects.forEach(pr => p.appendChild(chip(pr.name, state.projects.has(pr.name), () => {
     state.projects.has(pr.name) ? state.projects.delete(pr.name) : state.projects.add(pr.name); render();
   }, pr.colour)));
 }
-function card(t) {
-  const el = document.createElement("div");
+
+// "Quick" = a few minutes of Anna's time: a yes/no, a pick, an approval or pasting a prompt.
+// Tag a task with #quick to mark it by hand, or #notquick to unmark one the guess got wrong.
+const QUICK_RE = /\b(approve|approval|yes|decide|decision|pick|choose|confirm|ok|okay|paste|send the prompt|reply)\b/i;
+function isQuick(t) {
+  const text = `${t.title} ${t.rest}`;
+  if (/#notquick\b/i.test(text)) return false;
+  if (/#quick\b/i.test(text)) return true;
+  return !t.done && ownersOf(t).includes("Anna") && QUICK_RE.test(text);
+}
+function ownersOf(t) { return (t.owner || "").split(/\s*\+\s*/).filter(Boolean); }
+function card(t, opts = {}) {
+  const c = el("div", "task");
   const n = t.due ? diff(t.due) : null;
-  el.className = "task" + (t.done ? " done" : "") + (n !== null && n < 0 && !t.done ? " over" : "") + (n === 0 && !t.done ? " today" : "");
-  el.style.setProperty("--c", t.colour);
+  if (t.done) c.classList.add("done");
+  if (n !== null && n < 0 && !t.done) c.classList.add("over");
+  if (n === 0 && !t.done) c.classList.add("today");
+  c.style.setProperty("--c", t.colour);
+  c.title = t.project;
   let when = "";
   if (t.done && t.doneOn) when = `done ${fmt(parse(t.doneOn))}`;
   else if (t.due) when = `${fmt(parse(t.due))}${t.end ? "–" + fmt(parse(t.end)) : ""} · ${rel(n)}`;
-  const since = t.since ? `<span class="pill">since ${fmt(parse(t.since))} (${-diff(t.since)} days)</span>` : "";
-  const ownerPill = t.owner ? `<span class="pill">${t.owner}</span>` : "";
   const extra = t.rest.replace(/^(Anna|Claude)(\s*\+\s*(Anna|Claude))?\b[,;:]?\s*/i, "");
-  const notes = (t.notes.length || t.links.length) ? `<details><summary>details</summary><ul>${
-    t.notes.map(x => `<li>${esc(x)}</li>`).join("")}${t.links.map(u => `<li><a href="${u}" target="_blank" rel="noopener">${u.includes("notion") ? "old Notion page" : esc(u)}</a></li>`).join("")}</ul></details>` : "";
-  el.innerHTML = `<div class="row"><span class="title">${esc(t.title)}</span></div>
-    <div class="meta"><span class="pill proj">${t.project}</span>${ownerPill}${when ? `<span class="pill when">${when}</span>` : ""}${since}${
-      extra && !t.done ? `<span>${esc(extra)}</span>` : ""}</div>${notes}`;
-  return el;
+  const more = [];
+  if (extra && !t.done) more.push(`<li>${esc(extra)}</li>`);
+  if (t.since) more.push(`<li>Since ${fmt(parse(t.since))} (${-diff(t.since)} days)</li>`);
+  t.notes.forEach(x => more.push(`<li>${esc(x)}</li>`));
+  t.links.forEach(u => more.push(`<li><a href="${u}" target="_blank" rel="noopener">${u.includes("notion") ? "old Notion page" : esc(u)}</a></li>`));
+  c.innerHTML = `<div class="title">${esc(t.title)}</div>
+    <div class="meta">${badges(ownersOf(t))}${isQuick(t) ? `<span class="quick" title="Quick: a yes, a pick or a prompt">⚡</span>` : ""}${when ? `<span class="when">${when}</span>` : ""}${
+      opts.noProject ? "" : `<span class="proj">${esc(t.project)}</span>`}${
+      t.done ? "" : openBtn(t.project, `Let's work on this task from TASKS.md: "${t.title}"`, "Work on it", "work")}</div>
+    <ul class="details" hidden>${more.join("")}</ul>`;
+  const m = more.length;
+  // a click anywhere on the card opens or closes its details (links inside still work as links)
+  if (m) { c.classList.add("has-more"); c.onclick = e => {
+    if (e.target.closest("a")) return;
+    const d = c.querySelector(".details"); d.hidden = !d.hidden;
+  }; }
+  if (["status", "date"].includes(state.cols)) {
+    c.draggable = true;
+    c.ondragstart = e => { e.dataTransfer.setData("text/plain", String(DATA.tasks.indexOf(t))); c.classList.add("dragging"); };
+    c.ondragend = () => c.classList.remove("dragging");
+  }
+  return c;
 }
-function esc(s) { return s.replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c])); }
+function dropTarget(box, section) {
+  box.ondragover = e => { e.preventDefault(); box.classList.add("drop"); };
+  box.ondragleave = e => { if (!box.contains(e.relatedTarget)) box.classList.remove("drop"); };
+  box.ondrop = e => { e.preventDefault(); box.classList.remove("drop"); moveTo(DATA.tasks[+e.dataTransfer.getData("text/plain")], section); };
+}
+function dateGroups(list) {
+  return [
+    ["Overdue", list.filter(t => t.due && diff(t.due) < 0)],
+    ["Today", list.filter(t => t.due && diff(t.due) === 0)],
+    ["Next 7 days", list.filter(t => t.due && diff(t.due) > 0 && diff(t.due) <= 7)],
+    ["Later", list.filter(t => t.due && diff(t.due) > 7)],
+    ["No date", list.filter(t => !t.due)],
+  ].map(([n, l]) => [n, l.sort(byDue)]);
+}
+// Active split into date groups with small headers (Asana-style); other columns are a plain list
+function fillCards(box, name, list, opts) {
+  if (name === "Active") {
+    dateGroups(list).forEach(([g, l]) => {
+      if (!l.length) return;
+      box.appendChild(el("div", "sub" + (g === "Overdue" ? " warn" : ""), `${g} <small>${l.length}</small>`));
+      l.forEach(t => box.appendChild(card(t, opts)));
+    });
+  } else list.forEach(t => box.appendChild(card(t, opts)));
+  if (!list.length) box.appendChild(el("div", "empty", "Nothing here."));
+}
+function toggleFold(name) {
+  state.folded.has(name) ? state.folded.delete(name) : state.folded.add(name);
+  localStorage.setItem("folded", JSON.stringify([...state.folded])); render();
+}
+function columnHead(name, count, colour, foldable) {
+  const h = el("h2", "", `${colour ? `<span class="dot" style="background:${colour}"></span>` : ""}${esc(name)} <small>${count}</small>`);
+  if (foldable) { h.classList.add("foldable"); h.title = "Click to fold or open"; h.onclick = () => toggleFold(name); }
+  return h;
+}
+
 function render() {
   renderBars();
-  const vis = DATA.tasks.filter(t => state.projects.has(t.project) && (state.owner === "All" || t.owner.includes(state.owner)));
+  const vis = DATA.tasks.filter(t => state.projects.has(t.project) && (state.owner === "All" || ownersOf(t).includes(state.owner))
+    && (!state.quick || isQuick(t)));
   const open = vis.filter(t => !t.done);
   const active = open.filter(t => t.section === "Active");
-  const groups = [
-    ["Overdue", active.filter(t => t.due && diff(t.due) < 0)],
-    ["Today", active.filter(t => t.due && diff(t.due) === 0)],
-    ["Next 7 days", active.filter(t => t.due && diff(t.due) > 0 && diff(t.due) <= 7)],
-    ["Later", active.filter(t => t.due && diff(t.due) > 7)],
-    ["No date", active.filter(t => !t.due)],
-    ["Waiting on", open.filter(t => t.section === "Waiting On")],
-    ["Someday", open.filter(t => t.section === "Someday")],
-    ["Done (last 7 days)", vis.filter(t => t.done && (!t.doneOn || diff(t.doneOn) >= -7))],
-  ];
-  groups.forEach(g => g[1].sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999")));
+  const done7 = vis.filter(t => t.done && (!t.doneOn || diff(t.doneOn) >= -7)).sort((a, b) => (b.doneOn || "").localeCompare(a.doneOn || ""));
+  const bySection = {
+    "Active": active, "In progress": open.filter(t => t.section === "In Progress"), "Waiting on": open.filter(t => t.section === "Waiting On"),
+    "Someday": open.filter(t => t.section === "Someday"), "Done (last 7 days)": done7,
+  };
+  const dg = Object.fromEntries(dateGroups(active));
   const s = document.getElementById("stats");
-  const count = name => groups.find(g => g[0] === name)[1].length;
-  s.innerHTML = `<div class="stat ${count("Overdue") ? "warn" : ""}"><b>${count("Overdue")}</b><span>overdue</span></div>
-    <div class="stat"><b>${count("Today")}</b><span>today</span></div>
-    <div class="stat"><b>${count("Next 7 days")}</b><span>next 7 days</span></div>
+  s.innerHTML = `<div class="stat ${dg["Overdue"].length ? "warn" : ""}"><b>${dg["Overdue"].length}</b><span>overdue</span></div>
+    <div class="stat"><b>${dg["Today"].length}</b><span>today</span></div>
+    <div class="stat"><b>${dg["Next 7 days"].length}</b><span>next 7 days</span></div>
     <div class="stat"><b>${open.length}</b><span>open in total</span></div>`;
+
   const box = document.getElementById("groups"); box.innerHTML = "";
-  groups.forEach(([name, list]) => {
-    if (!list.length && !["Overdue", "Today"].includes(name)) return;
-    const sec = document.createElement("section");
-    sec.innerHTML = `<h2>${name} <small>${list.length}</small></h2>`;
-    if (!list.length) sec.innerHTML += `<div class="empty">Nothing ${name.toLowerCase()}.</div>`;
-    list.forEach(t => sec.appendChild(card(t)));
+  document.body.classList.toggle("wide", state.cols !== "list");
+
+  // The columns: [name, tasks, colour, TASKS.md section a drop moves to]
+  let shown;
+  if (state.cols === "status") shown = STATUS.map(([n, section]) => [n, bySection[n], null, section]);
+  else if (state.cols === "project") shown = DATA.projects.filter(pr => state.projects.has(pr.name)).map(pr =>
+    [pr.name, [...open.filter(t => t.project === pr.name).sort(byDue), ...done7.filter(t => t.project === pr.name)], pr.colour]);
+  else {
+    shown = [...dateGroups(active).map(([n, l]) => [n, l, null, "Active"]),
+      ["In progress", bySection["In progress"], null, "In Progress"], ["Waiting on", bySection["Waiting on"], null, "Waiting On"], ["Someday", bySection["Someday"], null, "Someday"],
+      ["Done (last 7 days)", done7, null, "Done"]];
+    if (!lanesOn()) shown = shown.filter(([n, l]) => l.length || ["Overdue", "Today"].includes(n));
+  }
+  const fill = (box, name, list, opts) => state.cols === "status" ? fillCards(box, name, list, opts)
+    : (list.forEach(t => box.appendChild(card(t, opts))), list.length || box.appendChild(el("div", "empty", "Nothing here.")));
+
+  if (lanesOn()) {  // one row per project, the chosen columns across (ClickUp/monday swimlanes)
+    box.className = "lanes"; box.style.gridTemplateColumns = "";
+    const tracks = shown.map(([n]) => state.folded.has(n) ? "46px" : "minmax(240px, 1fr)").join(" ");
+    box.style.gridTemplateColumns = `150px ${tracks}`;
+    box.appendChild(el("div", "lane-corner"));
+    shown.forEach(([n, list]) => {
+      const cell = el("div", `lane-head ${ST_CLASS[n] || ""}` + (state.folded.has(n) ? " folded" : ""));
+      cell.appendChild(columnHead(n, list.length, null, true)); box.appendChild(cell);
+    });
+    DATA.projects.filter(pr => state.projects.has(pr.name)).forEach(pr => {
+      box.appendChild(el("div", "lane-name", `<div><span class="dot" style="background:${pr.colour}"></span>${esc(pr.name)}<br>${openBtn(pr.name)}</div>`));
+      shown.forEach(([n, all, , section]) => {
+        const list = all.filter(t => t.project === pr.name);
+        const cell = el("div", "lane-cell" + (state.folded.has(n) ? " folded" : ""));
+        if (state.folded.has(n)) { cell.textContent = list.length || ""; cell.onclick = () => toggleFold(n); }
+        else fill(cell, n, list, { noProject: true });
+        if (section) dropTarget(cell, section);
+        box.appendChild(cell);
+      });
+    });
+    return;
+  }
+
+  box.style.gridTemplateColumns = "";
+  box.className = state.cols === "list" ? "" : "cols";
+  shown.forEach(([name, list, colour, section]) => {
+    const sec = el("section", ST_CLASS[name] || "");
+    const foldable = state.cols !== "list";
+    const folded = foldable && state.folded.has(name);
+    sec.appendChild(columnHead(name, list.length, colour, foldable));
+    if (state.cols === "project" && !folded) sec.insertAdjacentHTML("beforeend", `<div class="col-open">${openBtn(name)}</div>`);
+    if (folded) sec.classList.add("folded");
+    else fill(sec, name, list, { noProject: !!colour });
+    if (section && state.cols !== "list") dropTarget(sec, section);
     box.appendChild(sec);
   });
 }
+function lanesOn() { return state.lanes === "project" && ["status", "date"].includes(state.cols); }
+
+function toast(msg) {
+  const t = document.getElementById("toast"); t.textContent = msg; t.style.display = "block";
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = "none", 4000);
+}
+async function moveTo(t, to) {
+  if (!t || t.section === to) return;
+  toast(`Moving "${t.title}" to ${to}…`);
+  try {
+    const r = await fetch("/move", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ project: t.project, line: t.line, raw: t.raw, to }) });
+    const msg = await r.text();
+    if (r.ok) { sessionStorage.setItem("toast", `${msg}. Press ${UNDO_KEY} to undo.`); location.reload(); }
+    else { toast(msg); if (r.status === 409) setTimeout(() => location.reload(), 1500); }
+  } catch (e) { toast("Couldn't reach the server."); }
+}
+// Cmd+Z / Ctrl+Z undoes the last move, in the TASKS.md file itself
+const UNDO_KEY = /Mac/.test(navigator.platform) ? "⌘Z" : "Ctrl+Z";
+document.addEventListener("click", e => {
+  const a = e.target.closest("a[data-copy]");
+  if (!a) return;
+  e.stopPropagation();
+  navigator.clipboard.writeText(a.dataset.copy).then(() => toast("Task copied. Paste it into the project with ⌘V."), () => {});
+}, true);
+document.addEventListener("keydown", async e => {
+  if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.key.toLowerCase() !== "z") return;
+  if (e.target.closest("input, textarea, [contenteditable]")) return;
+  e.preventDefault();
+  try {
+    const r = await fetch("/undo", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    const msg = await r.text();
+    if (r.ok) { sessionStorage.setItem("toast", msg); location.reload(); } else toast(msg);
+  } catch (err) { toast("Couldn't reach the server."); }
+});
+if (sessionStorage.getItem("toast")) { setTimeout(() => toast(sessionStorage.getItem("toast")), 50); sessionStorage.removeItem("toast"); }
+
 document.getElementById("sub").textContent =
-  `${today.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })} · live from TASKS.md · updated ${DATA.built}`;
+  `${today.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })} · live from TASKS.md · updated ${DATA.built} · drag a card to move it`;
 document.getElementById("foot").textContent = DATA.missing.length ? `No TASKS.md yet: ${DATA.missing.join(", ")}.` : "";
 render();
 setInterval(async () => {
