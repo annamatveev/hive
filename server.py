@@ -560,6 +560,8 @@ TEMPLATE = r"""<!DOCTYPE html>
   .open:hover { color: var(--accent); }
   .open.work { margin-left: auto; padding: 2px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--soft); font-size: 11.5px; font-weight: 600; }
   .open.work:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .task .open.work { opacity: 0; transition: opacity .12s; }
+  .task:hover .open.work, .task:focus-within .open.work { opacity: 1; }
   .details { margin: 8px 0 0; padding: 8px 0 0 16px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--soft); }
   .details a { color: var(--accent); word-break: break-all; }
   .empty { color: var(--faint); font-size: 12px; padding: 12px 4px; text-align: center; }
@@ -655,10 +657,8 @@ function projectLink(project, prompt) {
   return prompt ? `${base}?q=${encodeURIComponent(prompt)}` : base;
 }
 function openBtn(project, prompt, label, cls = "") {
-  if (prompt && linkOf[project])  // open the project itself; the task text is also copied, ready to paste
-    return `<a class="open ${cls}" href="${esc(projectLink(project, prompt))}" data-copy="${esc(prompt)}" title="Open ${esc(project)} in Claude (the task is copied, ready to paste)">${label} ↗</a>`;
   if (!prompt && linkOf[project])  // the project's own place in Claude, when projects.json has its link
-    return `<a class="open" href="${esc(linkOf[project].replace(/^https:\/\/claude\.ai\//, "claude://claude.ai/"))}" title="Open ${esc(project)} in Claude" onclick="event.stopPropagation()">Open project ↗</a>`;
+    return `<a class="open ${cls}" href="${esc(projectLink(project))}" title="Open the ${esc(project)} project in Claude" onclick="event.stopPropagation()">${label || "Open project"} ↗</a>`;
   return `<a class="open ${cls}" href="${claudeLink(project, prompt)}" title="Open a Claude Code session in ${esc(project)}" onclick="event.stopPropagation()">${label || "Open in Claude"} ↗</a>`;
 }
 
@@ -740,7 +740,7 @@ function card(t, opts = {}) {
       sched ? `<span class="bell" title="Scheduled for that day">🔔</span>` : ""}${
       stuck ? `<span class="flag stale" title="In ${esc(t.section)} for ${stuck} days">${stuck}d in ${t.section === "In Progress" ? "progress" : "waiting"}</span>` : ""}${when ? `<span class="when">${when}</span>` : ""}${
       opts.noProject ? "" : `<span class="proj">${esc(t.project)}</span>`}${
-      t.done ? "" : openBtn(t.project, `Let's work on this task from TASKS.md: "${t.title}"`, "Work on it", "work")}</div>
+      t.done ? "" : openBtn(t.project, linkOf[t.project] ? "" : `Let's work on this task from TASKS.md: "${t.title}"`, `Open ${esc(t.project)}`, "work")}</div>
     <ul class="details" hidden>${more.join("")}</ul>`;
   const m = more.length;
   // a click anywhere on the card opens or closes its details (links inside still work as links)
@@ -906,12 +906,6 @@ const UNDO_KEY = /Mac/.test(navigator.platform) ? "⌘Z" : "Ctrl+Z";
 document.addEventListener("click", e => {
   const dd = document.getElementById("projdd");
   if (dd.open && !dd.contains(e.target)) dd.open = false;
-}, true);
-document.addEventListener("click", e => {
-  const a = e.target.closest("a[data-copy]");
-  if (!a) return;
-  e.stopPropagation();
-  navigator.clipboard.writeText(a.dataset.copy).then(() => toast("Task copied. Paste it into the project with ⌘V."), () => {});
 }, true);
 document.addEventListener("keydown", async e => {
   if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.key.toLowerCase() !== "z") return;
