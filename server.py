@@ -912,7 +912,7 @@ TEMPLATE = r"""<!DOCTYPE html>
     }
   }
   * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--ink); font: 13.5px/1.45 -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", "Segoe UI", Rubik, sans-serif; -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+  body { overflow-anchor: none; margin:0; background:var(--bg); color:var(--ink); font: 13.5px/1.45 -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", "Segoe UI", Rubik, sans-serif; -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
   button, input, select { font: inherit; color: inherit; }
   main { max-width: 920px; margin: 0 auto; padding: 0 20px 60px; }
   body.wide main { max-width: none; padding-left: 24px; padding-right: 24px; }
@@ -1009,7 +1009,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   .search-opts { display:flex; gap: 8px; align-items:center; padding: 6px 14px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--faint); }
   .search-opts label { display:flex; gap: 5px; align-items:center; cursor: pointer; }
   .task.blocked { opacity: .62; } .task.blocked:hover { opacity: 1; }
-  .details li + li { margin-top: 4px; } .details li.check.ok { color: var(--faint); text-decoration: line-through; }
+  .details li + li { margin-top: 2px; } .details li.check.ok { color: var(--faint); text-decoration: line-through; }
   .warnbar { margin-top: 12px; border: 1px solid color-mix(in srgb, var(--amber) 40%, var(--line)); background: color-mix(in srgb, var(--amber) 8%, var(--surface)); border-radius: 10px; padding: 8px 12px; font-size: 12.5px; color: var(--soft); }
   .warnbar summary { cursor: pointer; color: var(--amber); font-weight: 600; }
   .warnbar ul { margin: 6px 0 2px; padding-left: 18px; } .warnbar code { font-size: 11.5px; color: var(--ink); }
@@ -1044,8 +1044,9 @@ TEMPLATE = r"""<!DOCTYPE html>
   .kbd-hint { margin-left: auto; color: var(--faint); font-size: 12px; cursor: pointer; }
   .title.editing { outline: 2px solid var(--honey); outline-offset: 2px; border-radius: 4px; cursor: text; }
   .when.editable { cursor: pointer; } .when.editable:hover { box-shadow: inset 0 0 0 1px var(--line2); }
-  .when.add-date { opacity: 0; color: var(--faint); background: transparent; padding: 1px 2px; }
-  .when.add-date:hover { color: var(--soft); box-shadow: none !important; }
+  .when.add-date { opacity: 0; color: var(--faint); background: transparent; padding: 2px 4px; display: inline-flex; align-items: center; border-radius: 5px; }
+  .when.add-date svg { display: block; }
+  .when.add-date:hover { color: var(--ink); background: var(--col); box-shadow: none !important; }
   .task:hover .when.add-date { opacity: 1; }
   .cal { position: fixed; z-index: 40; width: 236px; background: var(--surface); border: 1px solid var(--line2); border-radius: 12px;
     box-shadow: 0 12px 32px rgba(0,0,0,.28), 0 2px 6px rgba(0,0,0,.12); padding: 10px; font-size: 12.5px; }
@@ -1071,11 +1072,11 @@ TEMPLATE = r"""<!DOCTYPE html>
   .meta > * { flex: none; }
   .meta .proj { flex: 0 1 auto; min-width: 0; }
   .task:hover .open.work, .task:focus-within .open.work { opacity: 1; }
-  .preview { margin-top: 3px; font-size: 12.5px; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .task.open .preview { display: none; }
+  .preview { overflow-wrap: anywhere; line-height: 1.4; margin-top: 3px; font-size: 12.5px; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .task.expanded .preview { white-space: normal; }
   .seemore { display: inline-block; margin-top: 2px; font-size: 11.5px; color: var(--accent); cursor: pointer; }
   .seemore:hover { text-decoration: underline; }
-  .details { margin: 8px 0 0; padding: 8px 0 0 0; list-style: none; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--soft); }
+  .details { margin: 2px 0 0; padding: 0; list-style: none; font-size: 12.5px; line-height: 1.4; color: var(--soft); overflow-wrap: anywhere; }
   .details a { color: var(--accent); word-break: break-all; }
   .empty { color: var(--faint); font-size: 12px; padding: 12px 4px; text-align: center; }
   footer { margin-top: 30px; color: var(--faint); font-size: 12px; }
@@ -1269,7 +1270,6 @@ function card(t, opts = {}) {
   else if (t.due) when = `${fmt(parse(t.due))}${t.end ? "–" + fmt(parse(t.end)) : ""} · ${rel(n)}`;
   const extra = t.rest.replace(OWNER_STRIP, "");
   const more = [];
-  if (extra && !t.done) more.push(`<li>${esc(extra)}</li>`);
   if (t.since) more.push(`<li>Since ${fmt(parse(t.since))} (${-diff(t.since)} days)</li>`);
   if (t.blocked) more.push(`<li>Blocked by: <b>${esc(t.blockedBy)}</b>${t.blockedByProject && t.blockedByProject !== t.project ? ` (${esc(t.blockedByProject)})` : ""}</li>`);
   t.checks.forEach(x => more.push(`<li class="check${x.done ? " ok" : ""}">${x.done ? "☑" : "☐"} ${esc(x.text)}</li>`));
@@ -1291,18 +1291,21 @@ function card(t, opts = {}) {
   const extraNoDate = extra.replace(/\b(due|on|by|from|starts?|until|before|after|arrives)\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2}(\s*-\s*\d{1,2})?/gi, "")
     .replace(/^[\s,;:–-]+|[\s,;:–-]+$/g, "").replace(/^\((.*)\)$/, "$1").trim();
   const previewText = (extraNoDate && !t.done ? extraNoDate : t.notes.find(n => !/^paused\b/i.test(n))) || "";
-  const longer = more.length > (previewText ? 1 : 0) || previewText.length > 70;
+  if (extraNoDate && !t.done) more.unshift(`<li>${esc(extraNoDate)}</li>`);
+  // the rest of the details, minus the line already shown as the preview
+  const shownLi = previewText ? `<li>${esc(previewText)}</li>` : null;
+  const restItems = more.filter((li, i) => li !== shownLi || more.indexOf(li) !== i);
+  const longer = restItems.length > 0 || previewText.length > 70;
   c.innerHTML = `<div class="title">${esc(t.title)}</div>${
-    previewText ? `<div class="preview">${esc(previewText)}</div>` : ""}${longer ? `<span class="seemore">See more</span>` : ""}
+    previewText ? `<div class="preview">${esc(previewText)}</div>` : ""}<ul class="details" hidden>${restItems.join("")}</ul>${longer ? `<span class="seemore">See more</span>` : ""}
     <div class="meta">${live ? `<span class="live" title="Being worked on now"><i></i>${ownersOf(t).includes("Claude") ? "Claude is on it" : "In progress"}</span>` : ""}${badges(ownersOf(t))}${isQuick(t) ? `<span class="quick" title="Quick: a yes, a pick or a prompt">⚡</span>` : ""}${
-      !t.done && !t.due ? `<span class="when add-date" title="Add a date">＋ date</span>` : ""}${
+      !t.done && !t.due ? `<span class="when add-date" title="Add date" aria-label="Add date"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2" y="3" width="12" height="11" rx="2"/><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3"/></svg></span>` : ""}${
       sched ? `<span class="bell" title="Scheduled for that day">🔔</span>` : ""}${
       steps}${pause ? `<span class="flag paused" title="${esc(pause)}">⏸ paused</span>` : ""}${t.blocked ? `<span class="flag block" title="Waiting for: ${esc(t.blockedBy)}">⛔ blocked</span>` : ""}${
       stuck ? `<span class="flag stale" title="In ${esc(t.section)} for ${stuck} days">${stuck}d in ${t.section === "In Progress" ? "progress" : "waiting"}</span>` : ""}${when ? `<span class="when">${when}</span>` : ""}${
       opts.noProject ? "" : `<span class="proj">${esc(t.project)}</span>`}${
       conv ? `<a class="open conv" href="claude://claude.ai${esc(conv.pathname)}" title="${esc("https://claude.ai" + conv.pathname)}" onclick="event.stopPropagation()">💬 Conversation</a>` : ""}${
-      t.done ? "" : openBtn(t.project, linkOf[t.project] ? "" : `Let's work on this task from TASKS.md: "${t.title}"`, "Open", "work")}</div>
-    <ul class="details" hidden>${more.join("")}</ul>`;
+      t.done ? "" : openBtn(t.project, linkOf[t.project] ? "" : `Let's work on this task from TASKS.md: "${t.title}"`, "Open", "work")}</div>`;
   const m = longer;  // only cards with hidden text open on click; if everything is shown, a click does nothing
   // quick edit: double-click the title to rename (Enter saves, Esc cancels); click the date to change it
   if (!t.done && !t.archived) {
@@ -1334,7 +1337,7 @@ function card(t, opts = {}) {
   if (m) { c.classList.add("has-more"); c.onclick = e => {
     if (e.target.closest("a, .editing, .when.editable")) return;
     const d = c.querySelector(".details"); d.hidden = !d.hidden;
-    c.classList.toggle("open", !d.hidden);
+    c.classList.toggle("expanded", !d.hidden);  // not "open": that name is taken by the Open button style
     const sm = c.querySelector(".seemore"); if (sm) sm.textContent = d.hidden ? "See more" : "See less";
   }; }
   if (["status", "date"].includes(state.cols) && !opts.strip && !t.archived) {
