@@ -1303,7 +1303,7 @@ function card(t, opts = {}) {
       conv ? `<a class="open conv" href="claude://claude.ai${esc(conv.pathname)}" title="${esc("https://claude.ai" + conv.pathname)}" onclick="event.stopPropagation()">💬 Conversation</a>` : ""}${
       t.done ? "" : openBtn(t.project, linkOf[t.project] ? "" : `Let's work on this task from TASKS.md: "${t.title}"`, "Open", "work")}</div>
     <ul class="details" hidden>${more.join("")}</ul>`;
-  const m = more.length;
+  const m = longer;  // only cards with hidden text open on click; if everything is shown, a click does nothing
   // quick edit: double-click the title to rename (Enter saves, Esc cancels); click the date to change it
   if (!t.done && !t.archived) {
     const ttl = c.querySelector(".title");
