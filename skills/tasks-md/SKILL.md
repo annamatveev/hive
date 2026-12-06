@@ -30,6 +30,13 @@ Keep this format so the board shows each task in the right place.
 3. When it's finished: `- [x] ~~Task~~ (YYYY-MM-DD)`, a one-line result as a sub-bullet, moved to Done.
 4. If you stop before it's done, move it back to `## Active`.
 
+## Link the conversation
+When you add a task, or start working on one, add a sub-bullet with a link to your own conversation,
+if you know its address (for example a `https://claude.ai/code/session_…` link):
+`  - Conversation: https://claude.ai/code/session_…`
+Only for tasks you add or start from now on; don't go back and add links to old ones.
+The board shows it as an "Open conversation" link on the card.
+
 ## Always
 - Search the file before adding a task, so there are no duplicates.
 - Change only the lines you mean to; the board's undo only covers its own moves.

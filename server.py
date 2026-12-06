@@ -736,12 +736,15 @@ function card(t, opts = {}) {
   t.notes.forEach(x => more.push(`<li>${esc(x)}</li>`));
   t.links.forEach(u => /^https?:\/\//.test(u) && more.push(`<li><a href="${esc(u)}" target="_blank" rel="noopener">${u.includes("notion") ? "old Notion page" : esc(u)}</a></li>`));
   const stuck = staleDays(t);
+  // a "Conversation: <claude.ai link>" sub-bullet becomes an "Open conversation" link (opens in the Claude app)
+  const conv = t.links.find(u => /^https:\/\/claude\.ai\//.test(u) && /session|chat|code\//.test(u) && !/\/project\//.test(u));
   const sched = !t.done && t.due && /\bon\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/i.test(t.rest);
   c.innerHTML = `<div class="title">${esc(t.title)}</div>
     <div class="meta">${badges(ownersOf(t))}${isQuick(t) ? `<span class="quick" title="Quick: a yes, a pick or a prompt">⚡</span>` : ""}${
       sched ? `<span class="bell" title="Scheduled for that day">🔔</span>` : ""}${
       stuck ? `<span class="flag stale" title="In ${esc(t.section)} for ${stuck} days">${stuck}d in ${t.section === "In Progress" ? "progress" : "waiting"}</span>` : ""}${when ? `<span class="when">${when}</span>` : ""}${
       opts.noProject ? "" : `<span class="proj">${esc(t.project)}</span>`}${
+      conv ? `<a class="open conv" href="${esc(conv.replace(/^https:\/\/claude\.ai\//, "claude://claude.ai/"))}" title="Open the conversation about this task" onclick="event.stopPropagation()">💬 Conversation</a>` : ""}${
       t.done ? "" : openBtn(t.project, linkOf[t.project] ? "" : `Let's work on this task from TASKS.md: "${t.title}"`, `Open ${esc(t.project)}`, "work")}</div>
     <ul class="details" hidden>${more.join("")}</ul>`;
   const m = more.length;
