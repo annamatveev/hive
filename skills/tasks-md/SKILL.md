@@ -13,7 +13,8 @@ Keep this format so the board shows each task in the right place.
 - `## In Progress`: being worked on right now.
 - `## Waiting On`: blocked on someone or something outside.
 - `## Someday`: later, no date.
-- `## Done`: finished. Clear items older than about a week.
+- `## Done`: finished. Move items older than about a week to `TASKS-done.md` in the same folder
+  (same format, under `## Done`, newest first) instead of deleting them, so they stay searchable on the board.
 
 ## A task line
 `- [ ] **Short task title** - Owner, due Dec 9`
@@ -34,7 +35,15 @@ Keep this format so the board shows each task in the right place.
 1. First move that task to `## In Progress` (add the section under Active if it's missing).
 2. Then start the work.
 3. When it's finished: `- [x] ~~Task~~ (YYYY-MM-DD)`, a one-line result as a sub-bullet, moved to Done.
-4. If you stop before it's done, move it back to `## Active`.
+4. If you stop before it's done, leave a pause note as the task's last sub-bullet, then move it back
+   to `## Active` (or leave it in In Progress if you'll be right back):
+   `  - Paused YYYY-MM-DD: did X; decided Y; left: Z. Conversation: <your conversation link>`
+   One line, plain words. The board marks the card ⏸ paused.
+
+## When you pick up a task
+Read its sub-bullets first, especially the latest `Paused ...` note: it says what was done, what was
+decided and what's left. Continue from there instead of starting over, and replace the pause note
+when you pause again (keep only the latest one).
 
 ## Link the conversation
 When you add a task, or start working on one, add a sub-bullet with a link to your own conversation,

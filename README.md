@@ -29,6 +29,9 @@ with one click. It runs on your own computer and reads plain files, so nothing l
 - Checklists under a task show progress on the card; `blocked by:` dims a task until the other one is done.
 - A warning shows any line Hive can't read (`/hive check` explains it), so nothing silently disappears.
 - **Export** downloads the board as a Markdown report (`/hive report` in chat).
+- Pause notes: when Claude stops mid-task it leaves a one-line note (done, decided, left); the card shows ⏸ and
+  the next session picks up from there.
+- Old finished tasks move to `TASKS-done.md` instead of being deleted; ⌘K and the "All done" view search them.
 - `/hive today` gives a short digest in chat; `/hive demo` opens a sample board to try it safely.
 - Refreshes by itself when any `TASKS.md` changes. Standard library Python only, listens on this
   computer only (127.0.0.1), no accounts, nothing leaves your computer.

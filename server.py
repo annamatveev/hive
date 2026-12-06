@@ -47,6 +47,7 @@ def _make_demo():
 
 ## In Progress
 - [ ] **Speed up the gallery page** - Claude
+  - Paused {iso(-1)}: images now lazy-load; decided to keep the current layout; left: compress the big photos. Conversation: https://claude.ai/code/session_demo
 
 ## Waiting On
 - [ ] **Domain transfer from the old host** - Dana, since {d(-8)}
@@ -93,6 +94,13 @@ def _make_demo():
     for folder, text in files.items():
         (base / "home" / folder).mkdir(parents=True)
         (base / "home" / folder / "TASKS.md").write_text(text, encoding="utf-8")
+    (base / "home" / "bakery-site" / "TASKS-done.md").write_text(f"""# Done (older)
+
+## Done
+- [x] ~~Choose a domain name~~ ({iso(-40)})
+- [x] ~~Take photos of the cakes~~ ({iso(-25)})
+  - 42 photos in the shared folder.
+""", encoding="utf-8")
     (base / "hive").mkdir()
     (base / "hive" / "projects.json").write_text(json.dumps({"owners": ["Dana", "Claude"], "projects": [
         ["Bakery site", "bakery-site", "#b9532f"], ["Podcast", "podcast", "#2f6fb9"], ["Garden", "garden", "#3f8f5a"]]}))
@@ -304,6 +312,7 @@ def parse_file(name, colour, path, today):
 
 
 SECTIONS = ["Active", "In Progress", "Waiting On", "Someday", "Done"]
+ARCHIVE = "TASKS-done.md"  # where old Done items go instead of being deleted
 UNDO_FILE = DATA / "undo.json"  # last 30 changes, so Cmd/Ctrl+Z works even after a restart
 UNDO_LOCK = threading.Lock()
 
@@ -698,7 +707,8 @@ def files():
 def version():
     h = hashlib.sha1()
     for _, _, p in files():
-        h.update(f"{p}:{p.stat().st_mtime_ns if p.exists() else 0};".encode())
+        for f in (p, p.with_name(ARCHIVE)):
+            h.update(f"{f}:{f.stat().st_mtime_ns if f.exists() else 0};".encode())
     h.update(datetime.date.today().isoformat().encode())
     h.update(f"{SELF.stat().st_mtime_ns};".encode())  # code edits also reload the page
     h.update(f"{_CONFIG.stat().st_mtime_ns if _CONFIG.exists() else 0};".encode())
@@ -718,6 +728,16 @@ def render():
             missing.append(name)
     first_seen(tasks, today)
     resolve_blocked(tasks)
+    # older finished tasks, moved out of TASKS.md into TASKS-done.md: searchable, read only
+    for name, colour, p in files():
+        a = p.with_name(ARCHIVE)
+        if a.exists():
+            try:
+                for t in parse_file(name, colour, a, today):
+                    t.update(done=True, archived=True, blocked=False, inSectionSince=None)
+                    tasks.append(t)
+            except Exception:
+                pass
     warnings = []
     for name, colour, p in files():
         if p.exists():
@@ -980,6 +1000,11 @@ TEMPLATE = r"""<!DOCTYPE html>
   .quick, .bell { font-size: 11.5px; }
   .flag.steps { color: var(--soft); background: var(--col); } .flag.steps.all { color: var(--ok); background: var(--ok-soft); }
   .flag.block { color: var(--warn); background: var(--warn-soft); }
+  .flag.paused { color: var(--slate); background: color-mix(in srgb, var(--slate) 14%, transparent); }
+  .details li.pausenote { color: var(--ink); }
+  .task.archived { opacity: .8; }
+  .search-opts { display:flex; gap: 8px; align-items:center; padding: 6px 14px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--faint); }
+  .search-opts label { display:flex; gap: 5px; align-items:center; cursor: pointer; }
   .task.blocked { opacity: .62; } .task.blocked:hover { opacity: 1; }
   .details li.check { list-style: none; margin-left: -14px; } .details li.check.ok { color: var(--faint); text-decoration: line-through; }
   .warnbar { margin-top: 12px; border: 1px solid color-mix(in srgb, var(--amber) 40%, var(--line)); background: color-mix(in srgb, var(--amber) 8%, var(--surface)); border-radius: 10px; padding: 8px 12px; font-size: 12.5px; color: var(--soft); }
@@ -1087,6 +1112,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   <div id="toast"></div>
   <div class="overlay" id="search" hidden><div class="panel">
     <input id="q" placeholder="Search all tasks…" aria-label="Search all tasks" autocomplete="off">
+    <div class="search-opts"><label><input type="checkbox" id="qdone" checked> Include done tasks (all of them, old ones too)</label></div>
     <div class="results" id="results"></div>
     <div class="hint">↑ ↓ to choose · Enter to jump to it · Esc to close</div>
   </div></div>
@@ -1124,7 +1150,7 @@ function rel(n) {
   return n > 0 ? `in ${n} days` : `${-n} days ago`;
 }
 const byDue = (a, b) => (a.due || "9999").localeCompare(b.due || "9999");
-const COLS = [["status", "By status"], ["date", "By date"], ["project", "By project"], ["done", "Done this week"], ["list", "List"]];
+const COLS = [["status", "By status"], ["date", "By date"], ["project", "By project"], ["done", "Done this week"], ["history", "All done"], ["list", "List"]];
 const LANES = [["project", "By project"], ["none", "None"]];
 const STATUS = [["Active", "Active"], ["In progress", "In Progress"], ["Waiting on", "Waiting On"], ["Someday", "Someday"], ["Done (last 7 days)", "Done"]];
 const ST_CLASS = { "Active": "st-active", "In progress": "st-progress", "Waiting on": "st-waiting", "Someday": "st-someday", "Done (last 7 days)": "st-done" };
@@ -1229,10 +1255,11 @@ function card(t, opts = {}) {
   if (t.since) more.push(`<li>Since ${fmt(parse(t.since))} (${-diff(t.since)} days)</li>`);
   if (t.blocked) more.push(`<li>Blocked by: <b>${esc(t.blockedBy)}</b>${t.blockedByProject && t.blockedByProject !== t.project ? ` (${esc(t.blockedByProject)})` : ""}</li>`);
   t.checks.forEach(x => more.push(`<li class="check${x.done ? " ok" : ""}">${x.done ? "☑" : "☐"} ${esc(x.text)}</li>`));
-  t.notes.forEach(x => more.push(`<li>${esc(x)}</li>`));
+  t.notes.forEach(x => more.push(`<li${/^paused\b/i.test(x) ? ' class="pausenote"' : ""}>${esc(x)}</li>`));
   t.links.forEach(u => /^https?:\/\//.test(u) && more.push(`<li><a href="${esc(u)}" target="_blank" rel="noopener">${u.includes("notion") ? "old Notion page" : esc(u)}</a></li>`));
   const stuck = staleDays(t);
   const live = !t.done && t.section === "In Progress";
+  const pause = !t.done && t.notes.slice().reverse().find(n => /^paused\b/i.test(n));
   const steps = t.checks.length ? `<span class="flag steps${t.checks.every(x => x.done) ? " all" : ""}" title="Checklist">☑ ${t.checks.filter(x => x.done).length}/${t.checks.length}</span>` : "";
   if (t.blocked) c.classList.add("blocked");
   // a "Conversation: <claude.ai link>" sub-bullet becomes an "Open conversation" link (opens in the Claude app)
@@ -1245,7 +1272,7 @@ function card(t, opts = {}) {
     <div class="meta">${live ? `<span class="live" title="Being worked on now"><i></i>${ownersOf(t).includes("Claude") ? "Claude is on it" : "In progress"}</span>` : ""}${badges(ownersOf(t))}${isQuick(t) ? `<span class="quick" title="Quick: a yes, a pick or a prompt">⚡</span>` : ""}${
       !t.done && !t.due ? `<span class="when add-date" title="Add a date">＋ date</span>` : ""}${
       sched ? `<span class="bell" title="Scheduled for that day">🔔</span>` : ""}${
-      steps}${t.blocked ? `<span class="flag block" title="Waiting for: ${esc(t.blockedBy)}">⛔ blocked</span>` : ""}${
+      steps}${pause ? `<span class="flag paused" title="${esc(pause)}">⏸ paused</span>` : ""}${t.blocked ? `<span class="flag block" title="Waiting for: ${esc(t.blockedBy)}">⛔ blocked</span>` : ""}${
       stuck ? `<span class="flag stale" title="In ${esc(t.section)} for ${stuck} days">${stuck}d in ${t.section === "In Progress" ? "progress" : "waiting"}</span>` : ""}${when ? `<span class="when">${when}</span>` : ""}${
       opts.noProject ? "" : `<span class="proj">${esc(t.project)}</span>`}${
       conv ? `<a class="open conv" href="claude://claude.ai${esc(conv.pathname)}" title="${esc("https://claude.ai" + conv.pathname)}" onclick="event.stopPropagation()">💬 Conversation</a>` : ""}${
@@ -1253,7 +1280,7 @@ function card(t, opts = {}) {
     <ul class="details" hidden>${more.join("")}</ul>`;
   const m = more.length;
   // quick edit: double-click the title to rename (Enter saves, Esc cancels); click the date to change it
-  if (!t.done) {
+  if (!t.done && !t.archived) {
     const ttl = c.querySelector(".title");
     ttl.title = "Double-click to edit";
     ttl.ondblclick = e => {
@@ -1282,12 +1309,13 @@ function card(t, opts = {}) {
       };
     }
   }
+  if (t.archived) c.classList.add("archived");
   // a click anywhere on the card opens or closes its details (links inside still work as links)
   if (m) { c.classList.add("has-more"); c.onclick = e => {
     if (e.target.closest("a, .editing, .date-pick, .when.editable")) return;
     const d = c.querySelector(".details"); d.hidden = !d.hidden;
   }; }
-  if (["status", "date"].includes(state.cols) && !opts.strip) {
+  if (["status", "date"].includes(state.cols) && !opts.strip && !t.archived) {
     c.draggable = true;
     c.ondragstart = e => { e.dataTransfer.setData("text/plain", String(DATA.tasks.indexOf(t))); c.classList.add("dragging"); };
     c.ondragend = () => c.classList.remove("dragging");
@@ -1363,8 +1391,9 @@ function render() {
   // The columns: [name, tasks, colour, TASKS.md section a drop moves to]
   let shown;
   if (state.cols === "status") shown = STATUS.map(([n, section]) => [n, bySection[n], null, section]);
-  else if (state.cols === "done") {  // weekly review: what got finished in the last 7 days, per project
-    const doneAll = DATA.tasks.filter(t => t.done && state.projects.has(t.project) && (!t.doneOn || diff(t.doneOn) >= -7)
+  else if (state.cols === "done" || state.cols === "history") {  // finished tasks per project: this week, or all of them
+    const week = state.cols === "done";
+    const doneAll = DATA.tasks.filter(t => t.done && state.projects.has(t.project) && (!week || !t.doneOn || diff(t.doneOn) >= -7)
       && (state.owner === "All" || ownersOf(t).includes(state.owner)));
     shown = DATA.projects.filter(pr => state.projects.has(pr.name)).map(pr =>
       [pr.name, doneAll.filter(t => t.project === pr.name).sort((a, b) => (b.doneOn || "").localeCompare(a.doneOn || "")), pr.colour]);
@@ -1495,20 +1524,22 @@ if (DATA.warnings.length) {
 }
 function runSearch() {
   const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
-  hits = DATA.tasks.filter(t => { const h = `${t.title} ${t.rest} ${t.project} ${t.notes.join(" ")}`.toLowerCase(); return words.every(w => h.includes(w)); })
-    .sort((a, b) => (a.done - b.done) || byDue(a, b)).slice(0, 40);
+  const withDone = document.getElementById("qdone").checked;
+  hits = DATA.tasks.filter(t => (withDone || !t.done) && (words.length || !t.done)).filter(t => { const h = `${t.title} ${t.rest} ${t.project} ${t.notes.join(" ")}`.toLowerCase(); return words.every(w => h.includes(w)); })
+    .sort((a, b) => (a.done - b.done) || (a.done ? (b.doneOn || "").localeCompare(a.doneOn || "") : byDue(a, b))).slice(0, 60);
   sel = 0; drawHits();
 }
 function drawHits() {
   results.innerHTML = hits.length ? "" : `<div class="empty">No tasks match.</div>`;
   hits.forEach((t, i) => {
     const r = el("div", "result" + (i === sel ? " sel" : "") + (t.done ? " done" : ""),
-      `<span class="dot" style="background:${t.colour}"></span><span class="r-title">${esc(t.title)}</span><span class="r-meta">${esc(t.project)} · ${esc(t.section)}${t.due ? " · " + fmt(parse(t.due)) : ""}</span>`);
+      `<span class="dot" style="background:${t.colour}"></span><span class="r-title">${esc(t.title)}</span><span class="r-meta">${esc(t.project)} · ${t.done ? `done${t.doneOn ? " " + fmt(parse(t.doneOn)) : ""}` : esc(t.section)}${!t.done && t.due ? " · " + fmt(parse(t.due)) : ""}</span>`);
     r.onclick = () => jumpTo(t); results.appendChild(r);
   });
   results.querySelector(".sel")?.scrollIntoView({ block: "nearest" });
 }
 q.oninput = runSearch;
+document.getElementById("qdone").onchange = () => { runSearch(); q.focus(); };
 q.onkeydown = e => {
   if (e.key === "ArrowDown") { sel = Math.min(sel + 1, hits.length - 1); drawHits(); e.preventDefault(); }
   else if (e.key === "ArrowUp") { sel = Math.max(sel - 1, 0); drawHits(); e.preventDefault(); }
@@ -1525,7 +1556,7 @@ function jumpTo(t) {
   let c = document.querySelector(`#groups .task[data-i="${i}"]`);
   if (!c) {  // hidden by a filter or view: show everything, in status columns
     state.owner = "All"; state.quick = false; state.projects = new Set(DATA.projects.map(p => p.name));
-    if (t.done && state.cols !== "done") state.cols = "done"; else if (!t.done && !["status", "date"].includes(state.cols)) state.cols = "status";
+    if (t.done) state.cols = (!t.doneOn || diff(t.doneOn) >= -7) && !t.archived ? "done" : "history"; else if (!t.done && !["status", "date"].includes(state.cols)) state.cols = "status";
     state.folded.delete(t.done ? "Done (last 7 days)" : ""); render();
     c = document.querySelector(`#groups .task[data-i="${i}"]`);
   }
