@@ -1212,11 +1212,13 @@ TEMPLATE = r"""<!DOCTYPE html>
   .meta { flex-wrap: wrap !important; row-gap: 6px; }
   .acts { margin-left: auto; display: inline-flex; gap: 6px; opacity: 0; transition: opacity .12s; flex: none; }
   .task:hover .acts, .task:focus-within .acts { opacity: 1; }
-  .act { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--line); background: var(--surface);
-    color: var(--soft); font: 600 12px/1 inherit; font-family: inherit; text-decoration: none; cursor: pointer; white-space: nowrap; }
-  .act:hover { color: var(--ink); border-color: var(--line2); background: var(--col); }
-  .act.primary { background: var(--honey); border-color: var(--honey); color: #2b1d03; }
-  .act.primary:hover { filter: brightness(1.06); color: #2b1d03; }
+  .meta .act { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; min-width: 76px; margin: 0;
+    padding: 0 10px; border-radius: 7px; border: 1px solid var(--line); background: var(--surface); color: var(--soft);
+    font-family: inherit; font-size: 12px; font-weight: 600; line-height: 1; text-decoration: none; cursor: pointer; white-space: nowrap; }
+  .meta .act svg { width: 13px; height: 13px; flex: none; }
+  .meta .act:hover { color: var(--ink); border-color: var(--line2); background: var(--col); }
+  .meta .act.primary { background: var(--honey); border-color: var(--honey); color: #2b1d03; }
+  .meta .act.primary:hover { filter: brightness(1.06); }
   /* in the bottom row, with its space kept, so it never covers the date or project and the card never grows */
   .task .open.work { flex: none; margin-left: auto; opacity: 0; transition: opacity .12s; padding: 1px 8px; font-size: 11px; }
   .meta { flex-wrap: nowrap; }
@@ -1254,7 +1256,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   .tpick { padding: 6px; }
   .tpick-q { width: 100%; border: 1px solid var(--line); background: var(--bg); color: var(--ink); border-radius: 7px; padding: 7px 9px; font: 13px inherit; font-family: inherit; margin-bottom: 4px; }
   .tpick-q:focus { outline: none; border-color: var(--honey); }
-  .tpick-list { max-height: 260px; overflow-y: auto; display: grid; gap: 1px; }
+  .tpick-list { max-height: 260px; overflow-y: auto; overscroll-behavior: contain; display: grid; gap: 1px; }
   .tp-proj { margin-left: auto; font-size: 11px; color: var(--faint); flex: none; padding-left: 8px; }
   .tm-quick { justify-self: start; border: 1px solid var(--line); background: var(--surface); color: var(--soft); border-radius: 999px; padding: 4px 12px; font: 500 12.5px inherit; font-family: inherit; cursor: pointer; }
   .tm-quick[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: color-mix(in srgb, var(--honey) 60%, var(--line)); font-weight: 650; }
@@ -1412,8 +1414,8 @@ function projectLink(project, prompt) {
 }
 function openBtn(project, prompt, label, cls = "") {
   if (!prompt && linkOf[project])  // the project's own place in Claude, when projects.json has its link
-    return `<a class="open ${cls}" href="${esc(projectLink(project))}" title="Open the ${esc(project)} project in Claude" onclick="event.stopPropagation()">${label || "Open project"} ↗</a>`;
-  return `<a class="open ${cls}" href="${claudeLink(project, prompt)}" title="Open a Claude Code session in ${esc(project)}" onclick="event.stopPropagation()">${label || "Open in Claude"} ↗</a>`;
+    return `<a class="open ${cls}" href="${esc(projectLink(project))}" ${/\bact\b/.test(cls) ? "aria-label" : "title"}="Open the ${esc(project)} project in Claude" onclick="event.stopPropagation()">${label || "Open project"} ↗</a>`;
+  return `<a class="open ${cls}" href="${claudeLink(project, prompt)}" ${/\bact\b/.test(cls) ? "aria-label" : "title"}="Open a Claude Code session in ${esc(project)}" onclick="event.stopPropagation()">${label || "Open in Claude"} ↗</a>`;
 }
 
 function el(tag, cls, html) { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
@@ -1518,8 +1520,8 @@ function card(t, opts = {}) {
       steps}${pause ? `<span class="flag paused" title="${esc(pause)}">⏸ paused</span>` : ""}${t.blocked ? `<span class="flag block" title="Waiting for: ${esc(t.blockedBy)}">⛔ blocked</span>` : ""}${
       stuck ? `<span class="flag stale" title="In ${esc(t.section)} for ${stuck} days">${stuck}d in ${t.section === "In Progress" ? "progress" : "waiting"}</span>` : ""}${when ? `<span class="when">${when}</span>` : ""}${
       opts.noProject ? "" : `<span class="proj">${esc(t.project)}</span>`}${
-      opts.modal ? "" : `<span class="acts">${t.archived ? "" : `<button class="act expand" title="See and edit everything"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/></svg>Details</button>`}${
-      conv ? `<a class="act primary" href="claude://claude.ai${esc(conv.pathname)}" title="Open the agent conversation about this task" onclick="event.stopPropagation()"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>Chat</a>`
+      opts.modal ? "" : `<span class="acts">${t.archived ? "" : `<button class="act expand" aria-label="See and edit everything"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/></svg>Details</button>`}${
+      conv ? `<a class="act primary" href="claude://claude.ai${esc(conv.pathname)}" aria-label="Open the agent conversation about this task" onclick="event.stopPropagation()"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>Chat</a>`
            : (t.done ? "" : openBtn(t.project, linkOf[t.project] ? "" : `Let's work on this task from TASKS.md: "${t.title}"`, "Project", "act primary"))}</span>`}</div>`;
   const m = longer;  // only cards with hidden text open on click; if everything is shown, a click does nothing
   // quick edit: double-click the title to rename (Enter saves, Esc cancels); click the date to change it
@@ -1831,7 +1833,7 @@ function taskPick(self, cur) {
     };
     q.oninput = fill;
     menu.onkeydown = e => {
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); i = (i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length; items[i].focus(); }
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); i = (i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length; items[i].focus(); items[i].scrollIntoView({ block: "nearest" }); }
       else if (e.key === "Enter" && document.activeElement === q && items[1]) { e.preventDefault(); items[1].click(); }
       else if (e.key === "Escape") { closeCal(); btn.focus(); }
       e.stopPropagation();
@@ -1912,7 +1914,7 @@ function openCal(anchor, value, onPick) {
 }
 document.addEventListener("click", e => { if (calEl && !calEl.contains(e.target)) closeCal(); });
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeCal(); }, true);
-window.addEventListener("scroll", closeCal, true);
+window.addEventListener("scroll", e => { if (calEl && !calEl.contains(e.target)) closeCal(); }, true);  // scrolling inside the menu keeps it open
 async function editTask(t, change) {
   try {
     const r = await fetch("/edit", { method: "POST", headers: { "Content-Type": "application/json" },
