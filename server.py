@@ -43,11 +43,18 @@ def _load_config():
 
 
 def _default_owners():
-    try:  # your first name from this Mac's account, plus Claude
-        import pwd
-        first = (pwd.getpwuid(os.getuid()).pw_gecos or "").split()[0]
+    first = ""
+    try:  # your first name from this computer's account, plus Claude
+        import pwd  # macOS / Linux
+        first = ((pwd.getpwuid(os.getuid()).pw_gecos or "").split(",")[0].split() or [""])[0]
     except Exception:
-        first = ""
+        pass
+    if not first:
+        try:
+            import getpass  # Windows, or no full name set: the login name
+            first = getpass.getuser().split(".")[0].capitalize()
+        except Exception:
+            first = ""
     return [first if re.fullmatch(r"[A-Za-z][\w-]{0,30}", first or "") else "Me", "Claude"]
 
 

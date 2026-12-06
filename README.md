@@ -2,7 +2,15 @@
 
 <h1 align="center">Hive</h1>
 
-A calm, live board for all your projects' `TASKS.md` files, on your own Mac.
+<p align="center"><b>One task board for you and Claude, across all your projects.</b></p>
+
+When you work on several projects with Claude Code, each one keeps its own `TASKS.md`, and the
+to-dos get scattered across folders and sessions. It's hard to see what's due, what's waiting on
+you, and what Claude is handling.
+
+Hive puts every project's `TASKS.md` on one live board. Claude writes and updates the tasks as it
+works; you see them all in one place, drag them between columns, and jump into the right project
+with one click. It runs on your own computer and reads plain files, so nothing leaves your machine.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/board-dark.png">
@@ -16,7 +24,7 @@ A calm, live board for all your projects' `TASKS.md` files, on your own Mac.
 - Drag a card to move the task in its `TASKS.md`. ⌘Z / Ctrl+Z undoes it.
 - Quick add, a Today strip, ⚡ quick tasks, stale flags, and one click into the project in Claude.
 - Refreshes by itself when any `TASKS.md` changes. Standard library Python only, listens on this
-  computer only (127.0.0.1), no accounts, nothing leaves your Mac.
+  computer only (127.0.0.1), no accounts, nothing leaves your computer.
 
 ## Install as a Claude Code plugin (recommended)
 
@@ -27,19 +35,21 @@ In Claude Code:
 /plugin install hive@hive
 ```
 
-Then run `/hive`. It starts the board (and keeps it starting at login) and opens
+Then run `/hive`. It starts the board (and sets it to start at login) and opens
 http://localhost:8765. The plugin also adds the `tasks-md` skill, so every Claude session keeps your
 `TASKS.md` files in the format the board reads, moves a task to In Progress when you start it,
 and links its conversation.
 
-Requires macOS (the board runs as a login item) and `python3`.
+Needs Python 3 on macOS, Linux or Windows. Start-at-login uses a LaunchAgent on macOS (tested), a systemd
+user service on Linux, and the Startup folder on Windows (Linux and Windows not tested yet; `/hive` starts
+the board either way).
 
 ## Settings (optional)
 
 Nothing is needed to start. To set names, colours and Claude project links, create
 `~/.hive/projects.json` like [projects.example.json](projects.example.json):
 
-- `owners`: who tasks belong to. Default: your Mac account's first name, and Claude.
+- `owners`: who tasks belong to. Default: your computer account's first name, and Claude.
 - `projects`: `[name, folder inside your home folder, colour, optional Claude project link]`.
   Folders you don't list still show up, named after the folder.
 
@@ -49,7 +59,8 @@ Hive keeps its undo history and small state files in `~/.hive` too.
 
 ```
 git clone https://github.com/annamatveev/hive && cd hive
-bash install.sh     # start now and at every login; bash uninstall.sh to stop
+bash install.sh     # macOS / Linux: start now and at every login; bash uninstall.sh to stop
+# Windows: powershell -ExecutionPolicy Bypass -File install.ps1   (uninstall.ps1 to stop)
 ```
 
 Or just `python3 server.py`. Editing `server.py` restarts the server and reloads the page by itself.
