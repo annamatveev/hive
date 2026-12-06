@@ -320,6 +320,65 @@ def add_task(project, title, owner, due):
     return f"Added \"{title}\" to {project}"
 
 
+def _locate(path, line, raw):
+    text = path.read_text(encoding="utf-8")
+    lines = text.split("\n")
+    if not (0 <= line < len(lines) and lines[line] == raw):
+        hits = [i for i, l in enumerate(lines) if l == raw]
+        if len(hits) != 1:
+            raise LookupError("That task changed in the file. The page will refresh; try again.")
+        line = hits[0]
+    return text, lines, line
+
+
+def edit_task(project, line, raw, title=None, due=None):
+    """Change only the title and/or the date of one task line. due: 'YYYY-MM-DD', or '' to remove it."""
+    path = next((p for n, _, p in files() if n == project), None)
+    if path is None or not path.exists():
+        raise ValueError(f"no TASKS.md for {project!r}")
+    text, lines, line = _locate(path, line, raw)
+    m = re.match(r"^(- \[[ xX]\] )(.*)$", lines[line])
+    if not m:
+        raise ValueError("that line isn't a task")
+    head, body = m.groups()
+    t = re.match(r"^(\*\*|\*\*~~|~~)(.+?)(\*\*|~~\*\*|~~)(.*)$", body)
+    old_title, rest = (t.group(2), t.group(4)) if t else (body, "")
+    if title is not None:
+        title = " ".join(str(title).split())[:300].replace("**", "").replace("~~", "").strip()
+        if not title:
+            raise ValueError("the title can't be empty")
+        body = f"{t.group(1)}{title}{t.group(3)}{rest}" if t else title
+        old_title = title
+    if due is not None:
+        today = datetime.date.today()
+        hit = None
+        for dm in DATE_RE.finditer(rest):
+            words = re.findall(r"[a-z]+", rest[: dm.start()].lower())[-2:]
+            if words and words[-1] != "since" and DUE_WORDS & set(words):
+                w = re.search(r"([A-Za-z]+)\s+$", rest[: dm.start()])
+                hit = (w.start() if w else dm.start(), dm.end(), (w.group(1) if w else "due"))
+                break
+        new_rest = rest
+        if due:
+            d = datetime.date.fromisoformat(due)
+            phrase_date = f"{MONTHS[d.month - 1].title()} {d.day}"
+            if hit:
+                new_rest = rest[: hit[0]] + f"{hit[2]} {phrase_date}" + rest[hit[1]:]
+            else:
+                new_rest = (rest.rstrip() + f", due {phrase_date}") if rest.strip() else f" - due {phrase_date}"
+        elif hit:
+            new_rest = re.sub(r",\s*$", "", rest[: hit[0]].rstrip()) + rest[hit[1]:]
+        body = (f"{t.group(1)}{old_title}{t.group(3)}{new_rest}" if t else body + new_rest)
+    lines[line] = head + body
+    new = "\n".join(lines)
+    with UNDO_LOCK:
+        _write(path, new)
+        stack = _undo_stack()[-29:]
+        stack.append({"path": str(path), "before": text, "after": new, "label": f"edited \"{old_title}\""})
+        UNDO_FILE.write_text(json.dumps(stack), encoding="utf-8")
+    return f"Saved \"{old_title}\""
+
+
 SEEN_FILE = DATA / "seen.json"  # first day each task was seen in its column, for the "stale" flag
 
 
@@ -414,13 +473,16 @@ class Handler(BaseHTTPRequestHandler):
         ok_origins = {f"http://localhost:{port}", f"http://127.0.0.1:{port}"}
         if host not in ("localhost", "127.0.0.1") or origin not in ok_origins \
                 or not (self.headers.get("Content-Type") or "").startswith("application/json") \
-                or self.path not in ("/move", "/undo", "/add"):
+                or self.path not in ("/move", "/undo", "/add", "/edit"):
             self.send_error(403)
             return
         try:
             req = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 100_000)) or b"{}")
             if self.path == "/undo":
                 msg = undo_last()
+            elif self.path == "/edit":
+                msg = edit_task(str(req["project"]), int(req["line"]), str(req["raw"]),
+                                req.get("title"), None if req.get("due") is None else str(req["due"]))
             elif self.path == "/add":
                 msg = add_task(str(req["project"]), req["title"], str(req["owner"]), str(req.get("due") or ""))
             else:
@@ -588,6 +650,11 @@ TEMPLATE = r"""<!DOCTYPE html>
   .flag { font-size: 10.5px; font-weight: 600; border-radius: 5px; padding: 1px 6px; white-space: nowrap; }
   .flag.stale { color: var(--amber); background: color-mix(in srgb, var(--amber) 14%, transparent); }
   .quick, .bell { font-size: 11.5px; }
+  .title.editing { outline: 2px solid var(--honey); outline-offset: 2px; border-radius: 4px; cursor: text; }
+  .when.editable { cursor: pointer; } .when.editable:hover { box-shadow: inset 0 0 0 1px var(--line2); }
+  .when.add-date { opacity: 0; color: var(--faint); background: transparent; border: 1px dashed var(--line2); }
+  .task:hover .when.add-date { opacity: 1; }
+  .date-pick { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
   .open { color: var(--faint); font-size: 11.5px; text-decoration: none; white-space: nowrap; }
   .open:hover { color: var(--accent); }
   .open.work { margin-left: auto; padding: 2px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--soft); font-size: 11.5px; font-weight: 600; }
@@ -781,6 +848,7 @@ function card(t, opts = {}) {
   const sched = !t.done && t.due && /\bon\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/i.test(t.rest);
   c.innerHTML = `<div class="title">${esc(t.title)}</div>
     <div class="meta">${badges(ownersOf(t))}${isQuick(t) ? `<span class="quick" title="Quick: a yes, a pick or a prompt">⚡</span>` : ""}${
+      !t.done && !t.due ? `<span class="when add-date" title="Add a date">＋ date</span>` : ""}${
       sched ? `<span class="bell" title="Scheduled for that day">🔔</span>` : ""}${
       stuck ? `<span class="flag stale" title="In ${esc(t.section)} for ${stuck} days">${stuck}d in ${t.section === "In Progress" ? "progress" : "waiting"}</span>` : ""}${when ? `<span class="when">${when}</span>` : ""}${
       opts.noProject ? "" : `<span class="proj">${esc(t.project)}</span>`}${
@@ -788,9 +856,39 @@ function card(t, opts = {}) {
       t.done ? "" : openBtn(t.project, linkOf[t.project] ? "" : `Let's work on this task from TASKS.md: "${t.title}"`, "Open", "work")}</div>
     <ul class="details" hidden>${more.join("")}</ul>`;
   const m = more.length;
+  // quick edit: double-click the title to rename (Enter saves, Esc cancels); click the date to change it
+  if (!t.done) {
+    const ttl = c.querySelector(".title");
+    ttl.title = "Double-click to edit";
+    ttl.ondblclick = e => {
+      e.stopPropagation();
+      ttl.contentEditable = "plaintext-only"; ttl.classList.add("editing"); ttl.focus();
+      document.getSelection().selectAllChildren(ttl);
+      const done = save => {
+        ttl.onblur = ttl.onkeydown = null; ttl.contentEditable = "false"; ttl.classList.remove("editing");
+        const v = ttl.textContent.trim();
+        if (save && v && v !== t.title) editTask(t, { title: v }); else ttl.textContent = t.title;
+      };
+      ttl.onkeydown = k => { if (k.key === "Enter") { k.preventDefault(); done(true); } if (k.key === "Escape") done(false); k.stopPropagation(); };
+      ttl.onblur = () => done(true);
+    };
+    const w = c.querySelector(".when");
+    if (w) {
+      w.classList.add("editable"); if (!w.title) w.title = "Click to change the date";
+      w.onclick = e => {
+        e.stopPropagation();
+        const inp = el("input"); inp.type = "date"; inp.className = "date-pick"; inp.value = t.due || "";
+        w.after(inp);
+        inp.onchange = () => editTask(t, { due: inp.value || "" });
+        inp.onblur = () => inp.remove();
+        inp.onkeydown = k => k.stopPropagation();
+        try { inp.showPicker(); } catch (err) { inp.focus(); }
+      };
+    }
+  }
   // a click anywhere on the card opens or closes its details (links inside still work as links)
   if (m) { c.classList.add("has-more"); c.onclick = e => {
-    if (e.target.closest("a")) return;
+    if (e.target.closest("a, .editing, .date-pick, .when.editable")) return;
     const d = c.querySelector(".details"); d.hidden = !d.hidden;
   }; }
   if (["status", "date"].includes(state.cols) && !opts.strip) {
@@ -936,6 +1034,15 @@ function lanesOn() { return state.lanes === "project" && ["status", "date"].incl
 function toast(msg) {
   const t = document.getElementById("toast"); t.textContent = msg; t.style.display = "block";
   clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = "none", 4000);
+}
+async function editTask(t, change) {
+  try {
+    const r = await fetch("/edit", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ project: t.project, line: t.line, raw: t.raw, ...change }) });
+    const msg = await r.text();
+    if (r.ok) { sessionStorage.setItem("toast", `${msg}. Press ${UNDO_KEY} to undo.`); location.reload(); }
+    else { toast(msg); if (r.status === 409) setTimeout(() => location.reload(), 1500); }
+  } catch (e) { toast("Couldn't reach the server."); }
 }
 async function moveTo(t, to) {
   if (!t || t.section === to) return;
