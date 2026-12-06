@@ -1208,11 +1208,15 @@ TEMPLATE = r"""<!DOCTYPE html>
   .open.work { margin-left: auto; padding: 2px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--soft); font-size: 11.5px; font-weight: 600; }
   .open.work:hover { background: var(--honey); border-color: var(--honey); color: #2b1d03; }
   /* sits in the card's bottom-right corner, over the meta row, so the card never grows on hover */
-  .acts { margin-left: auto; display: inline-flex; gap: 2px; opacity: 0; transition: opacity .12s; flex: none; }
+  /* hover buttons: their space is kept (they wrap to their own line when the row is full), so nothing jumps or overlaps */
+  .meta { flex-wrap: wrap !important; row-gap: 6px; }
+  .acts { margin-left: auto; display: inline-flex; gap: 6px; opacity: 0; transition: opacity .12s; flex: none; }
   .task:hover .acts, .task:focus-within .acts { opacity: 1; }
-  .act { display: inline-grid; place-items: center; width: 24px; height: 22px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface);
-    color: var(--soft); font-size: 12px; text-decoration: none; cursor: pointer; padding: 0; line-height: 1; }
+  .act { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--line); background: var(--surface);
+    color: var(--soft); font: 600 12px/1 inherit; font-family: inherit; text-decoration: none; cursor: pointer; white-space: nowrap; }
   .act:hover { color: var(--ink); border-color: var(--line2); background: var(--col); }
+  .act.primary { background: var(--honey); border-color: var(--honey); color: #2b1d03; }
+  .act.primary:hover { filter: brightness(1.06); color: #2b1d03; }
   /* in the bottom row, with its space kept, so it never covers the date or project and the card never grows */
   .task .open.work { flex: none; margin-left: auto; opacity: 0; transition: opacity .12s; padding: 1px 8px; font-size: 11px; }
   .meta { flex-wrap: nowrap; }
@@ -1231,7 +1235,24 @@ TEMPLATE = r"""<!DOCTYPE html>
   .tm-title { font-size: 18px !important; font-weight: 650; border-color: transparent !important; background: transparent !important; padding: 2px 4px !important; resize: none !important; overflow: hidden; }
   .tm-title:hover { background: var(--bg) !important; }
   .tm-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
-  .tm-date { cursor: pointer; }
+  .tm-f { display: grid; gap: 4px; font-size: 11.5px; font-weight: 600; color: var(--faint); min-width: 0; }
+  .pill { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; height: 32px; padding: 0 10px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: 500 13px/1 inherit; font-family: inherit; cursor: pointer; white-space: nowrap; overflow: hidden; text-align: left; }
+  .pill:hover { border-color: var(--line2); background: var(--col); }
+  .pill:focus-visible { outline: none; border-color: var(--honey); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .pill .dot { margin-right: 0; flex: none; }
+  .pill .chev { margin-left: auto; color: var(--faint); flex: none; }
+  .pill .badge { width: 18px; height: 18px; font-size: 10px; }
+  .muted { color: var(--faint); }
+  .cal.menu { width: auto; padding: 4px; display: grid; gap: 1px; }
+  .menu-item { display: flex !important; align-items: center; gap: 8px; height: 30px !important; padding: 0 9px !important; border-radius: 6px; text-align: left; font-size: 13px; }
+  .menu-item:hover, .menu-item:focus { background: var(--col); outline: none; }
+  .menu-item.on { font-weight: 650; }
+  .menu-item .dot { margin-right: 0; }
+  .menu-item .badge { width: 18px; height: 18px; font-size: 10px; }
+  .tm-quick { justify-self: start; border: 1px solid var(--line); background: var(--surface); color: var(--soft); border-radius: 999px; padding: 4px 12px; font: 500 12.5px inherit; font-family: inherit; cursor: pointer; }
+  .tm-quick[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: color-mix(in srgb, var(--honey) 60%, var(--line)); font-weight: 650; }
+  .tm-date.pill { font-weight: 500; }
   .tm-check input { width: auto; margin: 0; }
   .tm-check { display: flex !important; align-items: center; gap: 8px; font-weight: 500 !important; color: var(--soft) !important; font-size: 13px !important; }
   .tm-steps { display: grid; gap: 4px; }
@@ -1385,8 +1406,8 @@ function projectLink(project, prompt) {
 }
 function openBtn(project, prompt, label, cls = "") {
   if (!prompt && linkOf[project])  // the project's own place in Claude, when projects.json has its link
-    return `<a class="open ${cls}" href="${esc(projectLink(project))}" title="Open the ${esc(project)} project in Claude" onclick="event.stopPropagation()">${label === "↗" ? "↗" : `${label || "Open project"} ↗`}</a>`;
-  return `<a class="open ${cls}" href="${claudeLink(project, prompt)}" title="Open a Claude Code session in ${esc(project)}" onclick="event.stopPropagation()">${label === "↗" ? "↗" : label || "Open in Claude"} ↗</a>`;
+    return `<a class="open ${cls}" href="${esc(projectLink(project))}" title="Open the ${esc(project)} project in Claude" onclick="event.stopPropagation()">${label || "Open project"} ↗</a>`;
+  return `<a class="open ${cls}" href="${claudeLink(project, prompt)}" title="Open a Claude Code session in ${esc(project)}" onclick="event.stopPropagation()">${label || "Open in Claude"} ↗</a>`;
 }
 
 function el(tag, cls, html) { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
@@ -1491,9 +1512,9 @@ function card(t, opts = {}) {
       steps}${pause ? `<span class="flag paused" title="${esc(pause)}">⏸ paused</span>` : ""}${t.blocked ? `<span class="flag block" title="Waiting for: ${esc(t.blockedBy)}">⛔ blocked</span>` : ""}${
       stuck ? `<span class="flag stale" title="In ${esc(t.section)} for ${stuck} days">${stuck}d in ${t.section === "In Progress" ? "progress" : "waiting"}</span>` : ""}${when ? `<span class="when">${when}</span>` : ""}${
       opts.noProject ? "" : `<span class="proj">${esc(t.project)}</span>`}${
-      opts.modal ? "" : `<span class="acts">${t.archived ? "" : `<button class="act expand" title="Open in full view" aria-label="Open in full view"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/></svg></button>`}${
-      conv ? `<a class="act" href="claude://claude.ai${esc(conv.pathname)}" title="Open the agent conversation" aria-label="Open the agent conversation" onclick="event.stopPropagation()">💬</a>`
-           : (t.done ? "" : openBtn(t.project, linkOf[t.project] ? "" : `Let's work on this task from TASKS.md: "${t.title}"`, "↗", "act"))}</span>`}</div>`;
+      opts.modal ? "" : `<span class="acts">${t.archived ? "" : `<button class="act expand" title="See and edit everything"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/></svg>Details</button>`}${
+      conv ? `<a class="act primary" href="claude://claude.ai${esc(conv.pathname)}" title="Open the agent conversation about this task" onclick="event.stopPropagation()"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>Chat</a>`
+           : (t.done ? "" : openBtn(t.project, linkOf[t.project] ? "" : `Let's work on this task from TASKS.md: "${t.title}"`, "Project", "act primary"))}</span>`}</div>`;
   const m = longer;  // only cards with hidden text open on click; if everything is shown, a click does nothing
   // quick edit: double-click the title to rename (Enter saves, Esc cancels); click the date to change it
   if (!t.done && !t.archived) {
@@ -1706,12 +1727,12 @@ function openTaskModal(t) {
   form.innerHTML = `
     <textarea name="title" class="tm-title" rows="1" aria-label="Title">${esc(t.title)}</textarea>
     <div class="tm-grid">
-      <label>Status<select name="section">${opt(["Active", "In Progress", "Waiting On", "Someday", "Done"], t.section)}</select></label>
-      <label>Project<select name="project">${opt(DATA.projects.map(p => p.name), t.project)}</select></label>
-      <label>Who<select name="owner"><option value="">Nobody</option>${opt(owners, t.owner)}</select></label>
-      <label>Date<button type="button" class="tm-date"></button></label>
+      <div class="tm-f"><span>Status</span><div data-pick="section"></div></div>
+      <div class="tm-f"><span>Project</span><div data-pick="project"></div></div>
+      <div class="tm-f"><span>Who</span><div data-pick="owner"></div></div>
+      <div class="tm-f"><span>Date</span><button type="button" class="tm-date pill"></button></div>
     </div>
-    <label class="tm-check"><input type="checkbox" name="quick" ${isQuick(t) ? "checked" : ""}> ⚡ Quick: just a yes, a pick or a short prompt</label>
+    <button type="button" class="tm-quick" aria-pressed="${isQuick(t)}" title="Just a yes, a pick or a short prompt">⚡ Quick</button>
     <label class="tm-field">Blocked by<input name="blockedBy" placeholder="Title of the task this waits for" value="${esc(t.blockedBy || "")}"></label>
     <label class="tm-field">Notes<textarea name="notes" rows="4" placeholder="One line per note. Links are fine.">${esc(notes)}</textarea></label>
     <div class="tm-field">Checklist<div class="tm-steps"></div><button type="button" class="tm-add">+ Add a step</button></div>
@@ -1721,6 +1742,16 @@ function openTaskModal(t) {
       <span class="tm-sp"></span>
       <button type="button" class="tm-cancel">Cancel</button><button type="submit" class="tm-save">Save</button>
     </div>`;
+  // Status, Project and Who as small pill menus (keyboard: Enter or ↓ opens, arrows move, Enter picks, Esc closes)
+  const stDot = { "Active": "var(--accent)", "In Progress": "var(--claude)", "Waiting On": "var(--amber)", "Someday": "var(--slate)", "Done": "var(--ok)" };
+  const pickers = {
+    section: pillPick(["Active", "In Progress", "Waiting On", "Someday", "Done"].map(v => ({ v, html: `<span class="dot" style="background:${stDot[v]}"></span>${v}` })), t.section),
+    project: pillPick(DATA.projects.map(p => ({ v: p.name, html: `<span class="dot" style="background:${p.colour}"></span>${esc(p.name)}` })), t.project),
+    owner: pillPick([{ v: "", html: `<span class="muted">Nobody</span>` }, ...owners.map(o => ({ v: o, html: `${badges(o.split(" + "))}<span>${esc(o)}</span>` }))], t.owner),
+  };
+  Object.entries(pickers).forEach(([k, pk]) => form.querySelector(`[data-pick="${k}"]`).replaceWith(pk.el));
+  const qb = form.querySelector(".tm-quick");
+  qb.onclick = () => qb.setAttribute("aria-pressed", qb.getAttribute("aria-pressed") !== "true");
   const dateBtn = form.querySelector(".tm-date");
   const drawDate = () => { dateBtn.textContent = f.due ? `${fmt(parse(f.due))} · ${rel(diff(f.due))}` : "No date"; };
   drawDate();
@@ -1745,8 +1776,8 @@ function openTaskModal(t) {
   form.onkeydown = e => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); form.requestSubmit(); } e.stopPropagation(); if (e.key === "Escape") closeTaskModal(); };
   form.onsubmit = async e => {
     e.preventDefault();
-    const fields = { title: ttl.value, section: form.section.value, project: form.project.value, owner: form.owner.value,
-      due: f.due, quick: form.quick.checked, blockedBy: form.blockedBy.value, notes: form.notes.value, checks: f.checks };
+    const fields = { title: ttl.value, section: pickers.section.value(), project: pickers.project.value(), owner: pickers.owner.value(),
+      due: f.due, quick: qb.getAttribute("aria-pressed") === "true", blockedBy: form.blockedBy.value, notes: form.notes.value, checks: f.checks };
     try {
       const r = await fetch("/update", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ project: t.project, line: t.line, raw: t.raw, fields }) });
@@ -1758,6 +1789,36 @@ function openTaskModal(t) {
   body.appendChild(form);
   box.hidden = false;
   grow(ttl); ttl.focus();
+}
+function pillPick(options, cur) {
+  let value = options.some(o => o.v === cur) ? cur : options[0].v;
+  const btn = el("button", "pill pick"); btn.type = "button"; btn.setAttribute("aria-haspopup", "listbox");
+  const draw = () => { btn.innerHTML = `${options.find(o => o.v === value).html}<svg class="chev" viewBox="0 0 10 6" width="9" height="6"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`; };
+  draw();
+  const open = () => {
+    closeCal();
+    const menu = calEl = el("div", "cal menu"); menu.setAttribute("role", "listbox");
+    menu.onclick = e => e.stopPropagation();
+    let i = Math.max(0, options.findIndex(o => o.v === value));
+    const items = options.map((o, k) => {
+      const it = el("button", "menu-item" + (o.v === value ? " on" : ""), o.html); it.type = "button"; it.setAttribute("role", "option");
+      it.onclick = () => { value = o.v; draw(); closeCal(); btn.focus(); };
+      menu.appendChild(it); return it;
+    });
+    menu.onkeydown = e => {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); i = (i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length; items[i].focus(); }
+      else if (e.key === "Escape") { e.stopPropagation(); closeCal(); btn.focus(); }
+      e.stopPropagation();
+    };
+    document.body.appendChild(menu);
+    const r = btn.getBoundingClientRect();
+    const top = r.bottom + 6 + menu.offsetHeight > innerHeight - 8 ? r.top - menu.offsetHeight - 6 : r.bottom + 6;
+    Object.assign(menu.style, { left: Math.min(r.left, innerWidth - menu.offsetWidth - 8) + "px", top: top + "px", width: Math.max(r.width, 170) + "px" });
+    items[i].focus();
+  };
+  btn.onclick = e => { e.stopPropagation(); calEl && calEl.classList.contains("menu") ? closeCal() : open(); };
+  btn.onkeydown = e => { if (e.key === "ArrowDown") { e.preventDefault(); open(); } };
+  return { el: btn, value: () => value };
 }
 function closeTaskModal() { document.getElementById("taskmodal").hidden = true; closeCal(); }
 function closeCal() { if (calEl) { calEl.remove(); calEl = null; } }
