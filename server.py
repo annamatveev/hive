@@ -1219,7 +1219,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   .meta { flex-wrap: wrap !important; row-gap: 6px; }
   .acts { margin-left: auto; display: inline-flex; gap: 6px; opacity: 0; transition: opacity .12s; flex: none; }
   .task:hover .acts, .task:focus-within .acts { opacity: 1; }
-  .meta .act { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; width: 92px; margin: 0;
+  .meta .act { box-sizing: border-box; appearance: none; -webkit-appearance: none; vertical-align: middle; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; width: 92px; margin: 0;
     padding: 0 10px; border-radius: 7px; border: 1px solid var(--line2); background: var(--col); color: var(--ink);
     font-family: inherit; font-size: 12px; font-weight: 600; line-height: 1; text-decoration: none; cursor: pointer; white-space: nowrap; user-select: none; -webkit-user-select: none; }
   .meta .act svg { width: 13px; height: 13px; flex: none; }
@@ -1572,7 +1572,7 @@ function card(t, opts = {}) {
       steps}${pause ? `<span class="flag paused" title="${esc(pause)}">⏸ paused</span>` : ""}${t.blocked ? `<span class="flag block" title="Waiting for: ${esc(t.blockedBy)}">⛔ blocked</span>` : ""}${
       stuck ? `<span class="flag stale" title="In ${esc(t.section)} for ${stuck} days">${stuck}d in ${t.section === "In Progress" ? "progress" : "waiting"}</span>` : ""}${when ? `<span class="when">${when}</span>` : ""}${
       opts.noProject ? "" : `<span class="proj">${esc(t.project)}</span>`}${
-      opts.modal ? "" : `<span class="acts">${t.archived ? "" : `<button class="act expand" aria-label="See and edit everything">Details<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/></svg></button>`}${
+      opts.modal ? "" : `<span class="acts">${t.archived ? "" : `<a href="#" role="button" class="act expand" aria-label="See and edit everything">Details<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/></svg></a>`}${
       conv ? `<a class="act primary" href="claude://claude.ai${esc(conv.pathname)}" aria-label="Open the agent conversation about this task" onclick="event.stopPropagation()"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>Chat</a>`
            : (t.done ? "" : openBtn(t.project, linkOf[t.project] ? "" : `Let's work on this task from TASKS.md: "${t.title}"`, "Project", "act primary"))}</span>`}</div>`;
   const m = longer;  // only cards with hidden text open on click; if everything is shown, a click does nothing
@@ -1606,7 +1606,7 @@ function card(t, opts = {}) {
   // cards with more to show open the whole task in a popup
   // clicking the card itself does nothing; the ⤢ button opens the full view
   const ex = c.querySelector(".act.expand");
-  if (ex) ex.onclick = e => { e.stopPropagation(); openTaskModal(t); };
+  if (ex) ex.onclick = e => { e.preventDefault(); e.stopPropagation(); openTaskModal(t); };
   if (["status", "date"].includes(state.cols) && !opts.strip && !opts.modal && !t.archived) {
     c.draggable = true;
     c.ondragstart = e => { e.dataTransfer.setData("text/plain", String(DATA.tasks.indexOf(t))); c.classList.add("dragging"); };
