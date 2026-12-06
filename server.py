@@ -684,6 +684,12 @@ def digest():
              or (me in t["owner"] and QUICK_WORDS.search(text(t))))]
     working = [t for t in open_ if t["section"] == "In Progress"]
     out = [f"Hive, {today.strftime('%A, %B')} {today.day}", ""]
+    picks = next_tasks()
+    if picks:
+        t, why = picks[0]
+        out += [f"Start with: {t['project']}: {t['title']} ({why})"]
+        out += [f"Then: {o['project']}: {o['title']} ({w})" for o, w in picks[1:]]
+        out.append("")
     sections = [
         ("Overdue", [line(t, f", {-days(t['due'])} day{'s' if -days(t['due']) > 1 else ''} late") for t in over]),
         ("Due today", [line(t) for t in now]),
@@ -753,6 +759,7 @@ def render():
         "missing": missing,
         "owners": OWNERS,
         "warnings": warnings,
+        "next": [{"project": t["project"], "line": t["line"], "title": t["title"], "why": why} for t, why in next_tasks()],
         "tasks": tasks,
     }
     # escape <, > and & so text from a TASKS.md can never close the <script> tag
@@ -863,12 +870,8 @@ def main():
     if "--report" in sys.argv:
         print(report(), end="")
         return
-    if "--next" in sys.argv:
-        picks = next_tasks()
-        if not picks:
-            print("Nothing for you right now: no dated, quick or in-progress tasks that aren't blocked.")
-        for i, (t, why) in enumerate(picks):
-            print(f"{'Do this next' if i == 0 else 'Then'}: {t['project']}: {t['title']} ({why})")
+    if "--next" in sys.argv:  # same as --today, which leads with what to start with
+        print(digest(), end="")
         return
     if "--check" in sys.argv:
         found = False
@@ -1012,10 +1015,12 @@ TEMPLATE = r"""<!DOCTYPE html>
   .warnbar ul { margin: 6px 0 2px; padding-left: 18px; } .warnbar code { font-size: 11.5px; color: var(--ink); }
   .tool-btn { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 5px 11px; font-size: 12.5px; cursor: pointer; color: var(--ink); }
   .tool-btn:hover { border-color: var(--line2); }
-  .tool-btn.next { border-color: color-mix(in srgb, var(--honey) 60%, var(--line)); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-  .nextlist { padding: 8px; } .nextitem { padding: 10px 12px; border-radius: 8px; cursor: pointer; }
-  .nextitem:hover, .nextitem.sel { background: var(--col); } .nextitem b { display:block; font-size: 14px; } .nextitem span { font-size: 12px; color: var(--faint); }
-  .nextitem:first-child b::before { content: "→ "; color: var(--accent); }
+  .startwith { display:flex; align-items: baseline; gap: 10px; flex-wrap: wrap; padding: 8px 10px; margin: -2px -4px 10px; border-radius: 8px; background: var(--accent-soft); cursor: pointer; }
+  .startwith:hover { filter: brightness(1.03); }
+  .sw-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--accent); }
+  .startwith b { font-size: 14px; }
+  .sw-why { font-size: 12px; color: var(--soft); }
+  .sw-then { font-size: 12px; color: var(--faint); margin-left: auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .live { display:inline-flex; align-items:center; gap: 5px; font-size: 11px; font-weight: 600; color: var(--claude); white-space: nowrap; }
   .live i { width: 7px; height: 7px; border-radius: 50%; background: var(--claude); box-shadow: 0 0 0 0 var(--claude); animation: pulse 1.8s ease-out infinite; }
   @keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--claude) 60%, transparent); } 100% { box-shadow: 0 0 0 7px transparent; } }
@@ -1097,7 +1102,6 @@ TEMPLATE = r"""<!DOCTYPE html>
   <div class="toolbar">
     <div class="bar" id="views"></div>
     <span class="kbd-hint" id="kbdhint" title="Keyboard shortcuts"><kbd>⌘K</kbd> search · <kbd>?</kbd> keys</span>
-    <button class="tool-btn next" id="nextbtn" title="Suggest what to do now (N)">✨ What next?</button>
     <button class="tool-btn" id="reportbtn" title="Download the board as a Markdown report">Export</button>
     <div class="bar filters">
       <div class="seg" id="owners"></div>
@@ -1116,10 +1120,6 @@ TEMPLATE = r"""<!DOCTYPE html>
     <div class="results" id="results"></div>
     <div class="hint">↑ ↓ to choose · Enter to jump to it · Esc to close</div>
   </div></div>
-  <div class="overlay" id="next" hidden><div class="panel">
-    <div class="nextlist" id="nextlist"></div>
-    <div class="hint">Your best next tasks: late first, then today, your work in progress, soon, and quick ones. Click to jump · Esc to close</div>
-  </div></div>
   <div class="overlay" id="help" hidden><div class="panel">
     <div class="keys">
       <kbd>⌘K</kbd><span>Search all tasks (or <kbd>/</kbd>)</span>
@@ -1129,7 +1129,7 @@ TEMPLATE = r"""<!DOCTYPE html>
       <kbd>E</kbd><span>Edit the title</span>
       <kbd>D</kbd><span>Mark done</span>
       <kbd>O</kbd><span>Open the project in Claude</span>
-      <kbd>N</kbd><span>What should I do next?</span>
+      <kbd>N</kbd><span>Jump to the task to start with</span>
       <kbd>⌘Z</kbd><span>Undo the last change</span>
       <kbd>?</kbd><span>This help</span>
     </div>
@@ -1452,6 +1452,14 @@ function renderStrip(dg, open) {
   const urgent = [...dg["Overdue"], ...dg["Today"]];
   const quick = open.filter(t => isQuick(t) && !urgent.includes(t)).sort(byDue);
   const s = el("div", "strip");
+  const t0 = startTask();
+  if (t0) {
+    const pk = DATA.next[0];
+    const st = el("div", "startwith", `<span class="sw-label">Start with</span><b>${esc(pk.title)}</b><span class="sw-why">${esc(pk.project)} · ${esc(pk.why)}</span>${
+      DATA.next.length > 1 ? `<span class="sw-then">then ${DATA.next.slice(1).map(x => esc(x.title)).join(", ")}</span>` : ""}`);
+    st.title = "Jump to it (N)"; st.onclick = () => jumpTo(t0);
+    s.appendChild(st);
+  }
   s.appendChild(el("h3", "", `Today${dg["Overdue"].length ? ` <span class="pill warn">${dg["Overdue"].length} overdue</span>` : ""}${
     dg["Today"].length ? ` <span class="pill ok">${dg["Today"].length} due today</span>` : ""}${quick.length ? ` <span class="pill acc">⚡ ${quick.length} quick</span>` : ""}`));
   const row = el("div", "strip-row");
@@ -1490,24 +1498,11 @@ async function moveTo(t, to) {
 const searchBox = document.getElementById("search"), q = document.getElementById("q"), results = document.getElementById("results");
 let hits = [], sel = 0;
 function openSearch() { searchBox.hidden = false; q.value = ""; runSearch(); q.focus(); }
-function closeOverlays() { searchBox.hidden = true; document.getElementById("help").hidden = true; document.getElementById("next").hidden = true; }
-// ✨ What next: asks the server for your best 3 tasks right now
-async function openNext() {
-  const box = document.getElementById("next"), list = document.getElementById("nextlist");
-  list.innerHTML = `<div class="empty">Thinking…</div>`; box.hidden = false;
-  try {
-    const picks = await (await fetch("/next", { cache: "no-store" })).json();
-    list.innerHTML = picks.length ? "" : `<div class="empty">Nothing for you right now. Enjoy it.</div>`;
-    picks.forEach(pk => {
-      const t = DATA.tasks.find(x => x.project === pk.project && x.line === pk.line);
-      const it = el("div", "nextitem", `<b>${esc(pk.title)}</b><span>${esc(pk.project)} · ${esc(pk.why)}</span>`);
-      it.onclick = () => t ? jumpTo(t) : closeOverlays();
-      list.appendChild(it);
-    });
-  } catch (e) { list.innerHTML = `<div class="empty">Couldn't reach the server.</div>`; }
+function closeOverlays() { searchBox.hidden = true; document.getElementById("help").hidden = true; }
+function startTask() {
+  const pk = DATA.next[0];
+  return pk ? DATA.tasks.find(x => x.project === pk.project && x.line === pk.line) : null;
 }
-document.getElementById("next").onclick = e => { if (e.target.id === "next") closeOverlays(); };
-document.getElementById("nextbtn").onclick = openNext;
 document.getElementById("reportbtn").onclick = async () => {
   try {
     const md = await (await fetch("/report", { cache: "no-store" })).text();
@@ -1574,7 +1569,7 @@ document.addEventListener("keydown", e => {
   const k = e.key;
   if (k === "/") { e.preventDefault(); openSearch(); }
   else if (k === "?") { document.getElementById("help").hidden = false; }
-  else if (k === "n") { openNext(); }
+  else if (k === "n") { const t0 = startTask(); if (t0) jumpTo(t0); else toast("Nothing to start right now."); }
   else if (k === "j" || k === "k") {
     if (!cards.length) return;
     let i = cur ? cards.indexOf(cur) : -1;

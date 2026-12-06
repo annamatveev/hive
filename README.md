@@ -25,14 +25,14 @@ with one click. It runs on your own computer and reads plain files, so nothing l
 - Quick add, a Today strip, ⚡ quick tasks, stale flags, and one click into the project in Claude.
 - See what Claude is working on right now: In progress cards pulse, with a link to the conversation.
 - ⌘K search across every task, a "Done this week" view, and keyboard shortcuts (J/K, E, D, O, press ? for all).
-- ✨ **What next?** (button, N key or `/hive next`) suggests the task to do now, and why.
+- The Today strip starts with **Start with**: the one task to do now, and why (N jumps to it).
 - Checklists under a task show progress on the card; `blocked by:` dims a task until the other one is done.
 - A warning shows any line Hive can't read (`/hive check` explains it), so nothing silently disappears.
 - **Export** downloads the board as a Markdown report (`/hive report` in chat).
 - Pause notes: when Claude stops mid-task it leaves a one-line note (done, decided, left); the card shows ⏸ and
   the next session picks up from there.
 - Old finished tasks move to `TASKS-done.md` instead of being deleted; ⌘K and the "All done" view search them.
-- `/hive today` gives a short digest in chat; `/hive demo` opens a sample board to try it safely.
+- `/hive today` gives the same in chat: what to start with, then today's overview; `/hive demo` opens a sample board to try it safely.
 - Refreshes by itself when any `TASKS.md` changes. Standard library Python only, listens on this
   computer only (127.0.0.1), no accounts, nothing leaves your computer.
 

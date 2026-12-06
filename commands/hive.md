@@ -1,18 +1,15 @@
 ---
-description: Open the Hive board of all your projects' TASKS.md. Also "/hive today", "/hive next", "/hive check", "/hive report" and "/hive demo".
-argument-hint: "[today | next | check | report | demo]"
+description: Open the Hive board of all your projects' TASKS.md. Also "/hive today" (what to start with + today), "/hive check", "/hive report" and "/hive demo".
+argument-hint: "[today | check | report | demo]"
 ---
 
 The user ran `/hive $ARGUMENTS`.
 
-**If the argument is `today`:** run `python3 "${CLAUDE_PLUGIN_ROOT}/server.py" --today` (use `python` on
+**If the argument is `today` (or `next`):** run `python3 "${CLAUDE_PLUGIN_ROOT}/server.py" --today` (use `python` on
 Windows if `python3` isn't found) and show its output as a short digest in chat: overdue, due today,
-next 2 days, stuck tasks, quick ones, and what's in progress. Keep the user's wording of each task.
-Add one line suggesting what to start with. Don't change any TASKS.md.
-
-**If the argument is `next`:** run `python3 "${CLAUDE_PLUGIN_ROOT}/server.py" --next` and tell the user,
-in one or two lines, which task to do now and why, then the runner-ups. Offer to start the first one
-(and if they say yes, follow the tasks-md skill: move it to In Progress first).
+next 2 days, stuck tasks, quick ones, and what's in progress. It starts with "Start with": lead
+with that pick and its reason, then the rest. Keep the user's wording of each task. Offer to start the
+first one (if they say yes, follow the tasks-md skill: move it to In Progress first). Don't change any TASKS.md otherwise.
 
 **If the argument is `check`:** run `python3 "${CLAUDE_PLUGIN_ROOT}/server.py" --check` and explain each
 problem line in plain words, with the fix. Only fix a file if the user says so.
