@@ -1221,7 +1221,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   .task:hover .acts, .task:focus-within .acts { opacity: 1; }
   .meta .act { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; width: 92px; margin: 0;
     padding: 0 10px; border-radius: 7px; border: 1px solid var(--line2); background: var(--col); color: var(--ink);
-    font-family: inherit; font-size: 12px; font-weight: 600; line-height: 1; text-decoration: none; cursor: pointer; white-space: nowrap; }
+    font-family: inherit; font-size: 12px; font-weight: 600; line-height: 1; text-decoration: none; cursor: pointer; white-space: nowrap; user-select: none; -webkit-user-select: none; }
   .meta .act svg { width: 13px; height: 13px; flex: none; }
   .meta .act:hover { color: var(--ink); border-color: var(--line2); background: var(--col); }
   .meta .act.primary { background: var(--honey); border-color: color-mix(in srgb, var(--honey) 70%, #000); color: #2b1d03; }  /* a visible edge, like Details */
