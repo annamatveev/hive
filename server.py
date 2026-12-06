@@ -453,6 +453,7 @@ TEMPLATE = r"""<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hive</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22h%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%220%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23ffd25e%22/%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23e89b0c%22/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath%20d%3D%22M16%202.8%2027.4%209.4v13.2L16%2029.2%204.6%2022.6V9.4Z%22%20fill%3D%22url%28%23h%29%22%20stroke%3D%22url%28%23h%29%22%20stroke-width%3D%223%22%20stroke-linejoin%3D%22round%22/%3E%3Cpath%20d%3D%22M16%207.6%2023.3%2011.8v8.4L16%2024.4%208.7%2020.2v-8.4Z%22%20fill%3D%22none%22%20stroke%3D%22%237a4a00%22%20stroke-opacity%3D%22.22%22%20stroke-width%3D%221.2%22%20stroke-linejoin%3D%22round%22/%3E%3Cpath%20d%3D%22m11.3%2016.4%203.2%203.1%206.3-6.6%22%20fill%3D%22none%22%20stroke%3D%22%233d2500%22%20stroke-width%3D%222.6%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22/%3E%3C/svg%3E">
 <style>
   /* Clean, neutral work-tool look: crisp borders, one accent, dense but calm. Light and dark. */
   :root {
@@ -477,7 +478,8 @@ TEMPLATE = r"""<!DOCTYPE html>
   header { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px);
     display:flex; align-items:center; gap: 16px; flex-wrap: wrap; padding: 14px 0 12px; border-bottom: 1px solid var(--line); margin: 0 -24px; padding-left: 24px; padding-right: 24px; }
   .brand { display:flex; align-items:center; gap: 10px; margin-right: auto; }
-  .logo { width: 30px; height: 30px; border-radius: 8px; background: var(--honey); color: #3a2604; display:grid; place-items:center; font-size: 17px; line-height: 1; box-shadow: inset 0 -2px 0 rgba(0,0,0,.12); }
+  .logo { width: 32px; height: 32px; display:grid; place-items:center; filter: drop-shadow(0 1px 1.5px rgba(120,70,0,.25)); }
+  .logo svg { width: 32px; height: 32px; display:block; }
   header h1 { letter-spacing: .01em; }
   header h1 { font-size: 15px; font-weight: 650; margin: 0; letter-spacing: -0.01em; }
   header p { margin: 0; color: var(--faint); font-size: 12px; }
@@ -596,7 +598,7 @@ TEMPLATE = r"""<!DOCTYPE html>
 <body>
 <main>
   <header>
-    <div class="brand"><div class="logo" aria-hidden="true">⬢</div><div><h1>Hive</h1><p id="sub"></p></div></div>
+    <div class="brand"><div class="logo" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="h" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd25e"/><stop offset="1" stop-color="#e89b0c"/></linearGradient></defs><path d="M16 2.8 27.4 9.4v13.2L16 29.2 4.6 22.6V9.4Z" fill="url(#h)" stroke="url(#h)" stroke-width="3" stroke-linejoin="round"/><path d="M16 7.6 23.3 11.8v8.4L16 24.4 8.7 20.2v-8.4Z" fill="none" stroke="#7a4a00" stroke-opacity=".22" stroke-width="1.2" stroke-linejoin="round"/><path d="m11.3 16.4 3.2 3.1 6.3-6.6" fill="none" stroke="#3d2500" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div><h1>Hive</h1><p id="sub"></p></div></div>
     <div class="stats" id="stats"></div>
   </header>
   <form class="addbox" id="add" autocomplete="off">
