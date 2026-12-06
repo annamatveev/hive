@@ -289,12 +289,14 @@ def parse_file(name, colour, path, today):
             current = {
                 "project": name, "colour": colour, "section": section, "done": done, "line": i, "raw": raw,
                 "title": title.strip(), "rest": rest.strip(), "owner": parse_owner(rest),
-                "due": due, "end": end, "since": since, "notes": [], "links": [], "checks": [],
+                "due": due, "end": end, "since": since, "notes": [], "links": [], "checks": [], "sub": [],
                 "blockedBy": _blocked_by(rest),
                 "doneOn": (re.search(r"\d{4}-\d{2}-\d{2}", body) or [None])[0] if done else None,
             }
             tasks.append(current)
             continue
+        if current and line.startswith("  "):
+            current["sub"].append(raw)
         if current and line.startswith("  - "):
             c = re.match(r"^  - \[( |x|X)\] (.*)$", line)  # a checklist item under the task
             if c:
@@ -338,13 +340,151 @@ def undo_last():
         if not stack:
             raise LookupError("Nothing to undo.")
         step = stack.pop()
-        path = pathlib.Path(step["path"])
-        if not path.exists() or path.read_text(encoding="utf-8") != step["after"]:
-            UNDO_FILE.write_text(json.dumps(stack), encoding="utf-8")
-            raise LookupError("Can't undo: that TASKS.md was changed after the move.")
-        _write(path, step["before"])
+        parts = step.get("files") or [{"path": step["path"], "before": step["before"], "after": step["after"]}]
+        for f in parts:
+            path = pathlib.Path(f["path"])
+            if not path.exists() or path.read_text(encoding="utf-8") != f["after"]:
+                UNDO_FILE.write_text(json.dumps(stack), encoding="utf-8")
+                raise LookupError("Can't undo: that TASKS.md was changed after the move.")
+        for f in parts:
+            _write(pathlib.Path(f["path"]), f["before"])
         UNDO_FILE.write_text(json.dumps(stack), encoding="utf-8")
         return f"Undone: {step['label']}"
+
+
+def _insert_block(lines, block, to):
+    """Put a task block into section `to` (creating it in its usual place if missing)."""
+    head = next((i for i, l in enumerate(lines) if l.strip() == f"## {to}"), None)
+    if head is None:
+        later = SECTIONS[SECTIONS.index(to) + 1:]
+        nxt = next((i for i, l in enumerate(lines) if l.strip() in {f"## {x}" for x in later}), None)
+        if nxt is not None:
+            lines[nxt:nxt] = [f"## {to}", ""]
+            head = nxt
+        else:
+            while lines and lines[-1].strip() == "":
+                lines.pop()
+            lines += ["", f"## {to}"]
+            head = len(lines) - 1
+    stop = next((i for i in range(head + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    rows = [i for i in range(head + 1, stop) if TASK_RE.match(lines[i].rstrip())]
+    if to == "Done" and rows:
+        at = rows[0]
+    elif rows:
+        at = rows[-1] + 1
+        while at < stop and lines[at].startswith("  "):
+            at += 1
+    else:
+        at = head + 1
+    lines[at:at] = block
+    return lines
+
+
+def update_task(project, line, raw, d):
+    """Save everything the task popup can change: title, owner, date, quick, blocked by, notes,
+    checklist, and its section or project. Writes only that task's lines (plus the target file
+    when it moves project), as one undoable step."""
+    src = next((p for n, _, p in files() if n == project), None)
+    if src is None or not src.exists():
+        raise ValueError(f"no TASKS.md for {project!r}")
+    text, lines, line = _locate(src, line, raw)
+    end = line + 1
+    while end < len(lines) and lines[end].startswith("  "):
+        end += 1
+    m = re.match(r"^- \[[ xX]\] (.*)$", lines[line])
+    body = m.group(1).strip()
+    t = re.match(r"^\*\*(.+?)\*\*\s*(.*)$", body) or re.match(r"^~~(.+?)~~\s*(.*)$", body)
+    old_title, rest = (t.group(1), t.group(2)) if t else (body, "")
+    rest = re.sub(r"^-\s*", "", rest.strip())
+
+    title = " ".join(str(d.get("title", old_title)).split())[:300].replace("**", "").replace("~~", "").strip()
+    if not title:
+        raise ValueError("the title can't be empty")
+    owner = str(d.get("owner", "") or "")
+    if owner and (not all(o in OWNERS for o in owner.split(" + ")) or owner.count("+") > 1):
+        raise ValueError("unknown owner")
+    # what's left of the old line once owner, date, tags and blocked-by come off: kept as is
+    extra = rest
+    om = OWNER_RE.match(extra)
+    if om:
+        extra = extra[om.end():]
+    word = "due"
+    for dm in DATE_RE.finditer(extra):
+        words = re.findall(r"[a-z]+", extra[: dm.start()].lower())[-2:]
+        if words and words[-1] != "since" and DUE_WORDS & set(words):
+            w = re.search(r"([A-Za-z]+)\s+$", extra[: dm.start()])
+            word = w.group(1) if w else "due"
+            extra = extra[: w.start() if w else dm.start()] + extra[dm.end():]
+            break
+    extra = re.sub(r"#(not)?quick\b", "", extra, flags=re.I)
+    extra = BLOCKED_RE.sub("", extra)
+    extra = re.sub(r"\(\s*\)", "", extra)
+    extra = re.sub(r"\s{2,}", " ", extra).strip(" ,;:-")
+    parts = []
+    if owner:
+        parts.append(owner)
+    due = d.get("due", None)
+    if due:
+        dd = datetime.date.fromisoformat(str(due))
+        parts.append(f"{word} {MONTHS[dd.month - 1].title()} {dd.day}")
+    if extra:
+        parts.append(extra)
+    blocked = " ".join(str(d.get("blockedBy", "") or "").split())[:200]
+    if blocked:
+        parts.append(f"blocked by: {blocked}")
+    tail = ", ".join(parts).replace(", (", " (")
+    if d.get("quick"):
+        tail = (tail + " #quick").strip()
+    head = f"- [ ] **{title}**" + (f" - {tail}" if tail else "")
+
+    sub = []
+    for ln in str(d.get("notes", "")).splitlines():
+        if not ln.strip():
+            continue
+        if ln.startswith("  "):          # deeper detail keeps its indent
+            sub.append("  " + ln.rstrip())
+        else:
+            sub.append("  - " + re.sub(r"^[-*]\s+", "", ln.strip()))
+    for c in d.get("checks", []) or []:
+        txt = " ".join(str(c.get("text", "")).split())
+        if txt:
+            sub.append(f"  - [{'x' if c.get('done') else ' '}] {txt}")
+    block = [head] + sub
+
+    to_sec = str(d.get("section") or "")
+    to_proj = str(d.get("project") or project)
+    cur_sec = None
+    for i in range(line, -1, -1):
+        if lines[i].startswith("## "):
+            cur_sec = lines[i][3:].strip()
+            break
+    del lines[line:end]
+    changes = []
+    if to_proj != project:
+        dst = next((p for n, _, p in files() if n == to_proj), None)
+        if dst is None or not dst.exists():
+            raise ValueError(f"no TASKS.md for {to_proj!r}")
+        if to_sec == "Done":
+            block[0] = f"- [x] ~~{title}~~ ({datetime.date.today().isoformat()})" + (f" - {tail}" if tail else "")
+        dtext = dst.read_text(encoding="utf-8")
+        dlines = _insert_block(dtext.split("\n"), block, to_sec if to_sec in SECTIONS else "Active")
+        changes = [(src, text, "\n".join(lines)), (dst, dtext, "\n".join(dlines))]
+    else:
+        if to_sec in SECTIONS and to_sec != cur_sec:
+            if to_sec == "Done":
+                block[0] = f"- [x] ~~{title}~~ ({datetime.date.today().isoformat()})" + (f" - {tail}" if tail else "")
+            lines = _insert_block(lines, block, to_sec)
+        else:
+            lines[line:line] = block
+        changes = [(src, text, "\n".join(lines))]
+    with UNDO_LOCK:
+        for path, _, new in changes:
+            _write(path, new)
+        stack = _undo_stack()[-29:]
+        stack.append({"files": [{"path": str(pth), "before": b, "after": a} for pth, b, a in changes],
+                      "label": f"edited \"{title}\""})
+        UNDO_FILE.write_text(json.dumps(stack), encoding="utf-8")
+    return f"Saved \"{title}\""
 
 
 def move_task(project, line, raw, to):
@@ -806,13 +946,15 @@ class Handler(BaseHTTPRequestHandler):
         ok_origins = {f"http://localhost:{port}", f"http://127.0.0.1:{port}"}
         if host not in ("localhost", "127.0.0.1") or origin not in ok_origins \
                 or not (self.headers.get("Content-Type") or "").startswith("application/json") \
-                or self.path not in ("/move", "/undo", "/add", "/edit"):
+                or self.path not in ("/move", "/undo", "/add", "/edit", "/update"):
             self.send_error(403)
             return
         try:
             req = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 100_000)) or b"{}")
             if self.path == "/undo":
                 msg = undo_last()
+            elif self.path == "/update":
+                msg = update_task(str(req["project"]), int(req["line"]), str(req["raw"]), req.get("fields") or {})
             elif self.path == "/edit":
                 msg = edit_task(str(req["project"]), int(req["line"]), str(req["raw"]),
                                 req.get("title"), None if req.get("due") is None else str(req["due"]))
@@ -901,7 +1043,7 @@ TEMPLATE = r"""<!DOCTYPE html>
     --bg:#f7f7f8; --surface:#ffffff; --col:#f1f1f3; --ink:#18181b; --soft:#5f5f6b; --faint:#9a9aa5; --line:#e4e4e8; --line2:#d6d6dc;
     --accent:#c27d0e; --accent-soft:#fdf3dc; --honey:#f0b429; --warn:#d33a2c; --warn-soft:#fdeceb; --ok:#1f8a55; --ok-soft:#e7f6ee;
     --amber:#c27c0e; --slate:#7b8494; --anna:#d6336c; --claude:#d97757;
-    --shadow: 0 1px 2px rgba(16,16,24,.05); --shadow-up: 0 4px 14px rgba(16,16,24,.10); --r: 8px;
+    --shadow: 0 1px 2px rgba(16,16,24,.05); --shadow-up: 0 4px 14px rgba(16,16,24,.10); --r: 8px; --cardw: 280px;  /* every card, everywhere */
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -975,7 +1117,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   .strip h3 .pill { font-weight: 600; font-size: 11px; border-radius: 999px; padding: 1px 8px; }
   .pill.warn { background: var(--warn-soft); color: var(--warn); } .pill.ok { background: var(--ok-soft); color: var(--ok); } .pill.acc { background: var(--accent-soft); color: var(--accent); }
   .strip-row { display:flex; gap: 8px; overflow-x: auto; padding-bottom: 8px; }
-  .strip-row .task { flex: 0 0 270px; margin: 0; }
+  .strip-row .task { flex: 0 0 var(--cardw); width: var(--cardw); min-width: 0; margin: 0; }
   .strip-empty { color: var(--faint); font-size: 12.5px; padding: 0 0 8px; }
   section { margin-top: 22px; }
   h2 { font-size: 12px; font-weight: 650; color: var(--soft); margin: 0 0 10px; display:flex; align-items:center; gap: 6px; }
@@ -1032,7 +1174,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   .overlay { position: fixed; inset: 0; z-index: 30; background: rgba(10,10,14,.45); display:flex; align-items:flex-start; justify-content:center; padding-top: 12vh; }
   .overlay[hidden] { display: none; }
   .panel { width: min(620px, 92vw); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-up); overflow: hidden; }
-  .panel input { width: 100%; border: none; outline: none; background: transparent; padding: 14px 16px; font-size: 15px; border-bottom: 1px solid var(--line); }
+  #search .panel > input { width: 100%; border: none; outline: none; background: transparent; padding: 14px 16px; font-size: 15px; border-bottom: 1px solid var(--line); }
   .results { max-height: 50vh; overflow-y: auto; padding: 6px; }
   .result { display:flex; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 8px; cursor: pointer; font-size: 13.5px; }
   .result .r-meta { margin-left: auto; color: var(--faint); font-size: 12px; white-space: nowrap; }
@@ -1066,14 +1208,44 @@ TEMPLATE = r"""<!DOCTYPE html>
   .open.work { margin-left: auto; padding: 2px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--soft); font-size: 11.5px; font-weight: 600; }
   .open.work:hover { background: var(--honey); border-color: var(--honey); color: #2b1d03; }
   /* sits in the card's bottom-right corner, over the meta row, so the card never grows on hover */
+  .acts { margin-left: auto; display: inline-flex; gap: 2px; opacity: 0; transition: opacity .12s; flex: none; }
+  .task:hover .acts, .task:focus-within .acts { opacity: 1; }
+  .act { display: inline-grid; place-items: center; width: 24px; height: 22px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface);
+    color: var(--soft); font-size: 12px; text-decoration: none; cursor: pointer; padding: 0; line-height: 1; }
+  .act:hover { color: var(--ink); border-color: var(--line2); background: var(--col); }
   /* in the bottom row, with its space kept, so it never covers the date or project and the card never grows */
   .task .open.work { flex: none; margin-left: auto; opacity: 0; transition: opacity .12s; padding: 1px 8px; font-size: 11px; }
   .meta { flex-wrap: nowrap; }
   .meta > * { flex: none; }
   .meta .proj { flex: 0 1 auto; min-width: 0; }
   .task:hover .open.work, .task:focus-within .open.work { opacity: 1; }
+  .task { min-width: 0; }
   .preview { overflow-wrap: anywhere; line-height: 1.4; margin-top: 3px; font-size: 12.5px; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .tm { width: min(560px, 94vw); padding: 14px 16px 16px; }
+  .tm { width: min(600px, 94vw); padding: 14px 18px 16px; max-height: 88vh; overflow-y: auto; }
+  .tm-form { display: grid; gap: 12px; }
+  .tm-form label, .tm-field { display: grid; gap: 4px; font-size: 11.5px; font-weight: 600; color: var(--faint); }
+  .tm-form input[type=text], .tm-form input:not([type]), .tm-form select, .tm-form textarea, .tm-date {
+    font: 13.5px/1.4 inherit; font-family: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; text-align: left; }
+  .tm-form textarea { resize: vertical; }
+  .tm-form :is(input, select, textarea, .tm-date):focus { outline: none; border-color: var(--honey); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .tm-title { font-size: 18px !important; font-weight: 650; border-color: transparent !important; background: transparent !important; padding: 2px 4px !important; resize: none !important; overflow: hidden; }
+  .tm-title:hover { background: var(--bg) !important; }
+  .tm-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .tm-date { cursor: pointer; }
+  .tm-check input { width: auto; margin: 0; }
+  .tm-check { display: flex !important; align-items: center; gap: 8px; font-weight: 500 !important; color: var(--soft) !important; font-size: 13px !important; }
+  .tm-steps { display: grid; gap: 4px; }
+  .tm-step { display: flex; gap: 8px; align-items: center; }
+  .tm-step input[type=text] { flex: 1; padding: 5px 8px; }
+  .tm-step button, .tm-add { border: 0; background: none; color: var(--faint); cursor: pointer; font: inherit; }
+  .tm-step button { font-size: 16px; padding: 0 4px; } .tm-step button:hover { color: var(--warn); }
+  .tm-add { justify-self: start; font-size: 12.5px; font-weight: 500; color: var(--accent); padding: 2px 0; }
+  .tm-foot { display: flex; align-items: center; gap: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .tm-link { font-size: 12.5px; color: var(--accent); text-decoration: none; } .tm-link:hover { text-decoration: underline; }
+  .tm-sp { flex: 1; }
+  .tm-cancel, .tm-save { font: inherit; font-size: 13px; border-radius: 8px; padding: 6px 14px; cursor: pointer; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+  .tm-save { background: var(--honey); border-color: var(--honey); color: #2b1d03; font-weight: 650; }
+  @media (max-width: 560px) { .tm-grid { grid-template-columns: 1fr 1fr; } }
   .tm-head { display:flex; align-items:center; gap: 2px; font-size: 12.5px; font-weight: 600; color: var(--soft); margin-bottom: 10px; }
   .tm-sec { color: var(--faint); font-weight: 500; margin-left: 4px; }
   .tm-x { margin-left: auto; border: 0; background: none; font-size: 22px; line-height: 1; color: var(--faint); cursor: pointer; padding: 0 4px; border-radius: 6px; }
@@ -1096,7 +1268,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   footer { margin-top: 30px; color: var(--faint); font-size: 12px; }
   /* columns */
   .cols { display:flex; gap:12px; align-items:flex-start; overflow-x:auto; padding: 2px 2px 10px; }
-  .cols section { flex: 0 0 300px; margin-top: 16px; background: var(--col); border: 1px solid var(--line); border-radius: 12px; padding: 10px 8px 4px; min-height: 140px; }
+  .cols section { flex: 0 0 calc(var(--cardw) + 18px); margin-top: 16px; background: var(--col); border: 1px solid var(--line); border-radius: 12px; padding: 10px 8px 4px; min-height: 140px; }
   .cols section h2::before, .lane-head h2::before { content:""; width: 8px; height: 8px; border-radius: 50%; background: var(--st, var(--faint)); }
   .cols section.folded { flex: 0 0 44px; padding: 10px 0; display:flex; justify-content:center; min-height: 240px; }
   .cols section.folded h2 { writing-mode: vertical-rl; margin: 0; }
@@ -1213,8 +1385,8 @@ function projectLink(project, prompt) {
 }
 function openBtn(project, prompt, label, cls = "") {
   if (!prompt && linkOf[project])  // the project's own place in Claude, when projects.json has its link
-    return `<a class="open ${cls}" href="${esc(projectLink(project))}" title="Open the ${esc(project)} project in Claude" onclick="event.stopPropagation()">${label || "Open project"} ↗</a>`;
-  return `<a class="open ${cls}" href="${claudeLink(project, prompt)}" title="Open a Claude Code session in ${esc(project)}" onclick="event.stopPropagation()">${label || "Open in Claude"} ↗</a>`;
+    return `<a class="open ${cls}" href="${esc(projectLink(project))}" title="Open the ${esc(project)} project in Claude" onclick="event.stopPropagation()">${label === "↗" ? "↗" : `${label || "Open project"} ↗`}</a>`;
+  return `<a class="open ${cls}" href="${claudeLink(project, prompt)}" title="Open a Claude Code session in ${esc(project)}" onclick="event.stopPropagation()">${label === "↗" ? "↗" : label || "Open in Claude"} ↗</a>`;
 }
 
 function el(tag, cls, html) { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
@@ -1312,15 +1484,16 @@ function card(t, opts = {}) {
   const restItems = more.filter((li, i) => li !== shownLi || more.indexOf(li) !== i);
   const longer = restItems.length > 0 || previewText.length > 70;
   c.innerHTML = `<div class="title">${esc(t.title)}</div>${
-    previewText ? `<div class="preview">${esc(previewText)}</div>` : ""}<ul class="details"${opts.modal ? "" : " hidden"}>${restItems.join("")}</ul>${longer && !opts.modal ? `<span class="seemore">See more</span>` : ""}
+    previewText ? `<div class="preview">${esc(previewText)}</div>` : ""}<ul class="details"${opts.modal ? "" : " hidden"}>${restItems.join("")}</ul>
     <div class="meta">${live ? `<span class="live" title="Being worked on now"><i></i>${ownersOf(t).includes("Claude") ? "Claude is on it" : "In progress"}</span>` : ""}${badges(ownersOf(t))}${isQuick(t) ? `<span class="quick" title="Quick: a yes, a pick or a prompt">⚡</span>` : ""}${
       !t.done && !t.due ? `<span class="when add-date" title="Add date" aria-label="Add date"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2" y="3" width="12" height="11" rx="2"/><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3"/></svg></span>` : ""}${
       sched ? `<span class="bell" title="Scheduled for that day">🔔</span>` : ""}${
       steps}${pause ? `<span class="flag paused" title="${esc(pause)}">⏸ paused</span>` : ""}${t.blocked ? `<span class="flag block" title="Waiting for: ${esc(t.blockedBy)}">⛔ blocked</span>` : ""}${
       stuck ? `<span class="flag stale" title="In ${esc(t.section)} for ${stuck} days">${stuck}d in ${t.section === "In Progress" ? "progress" : "waiting"}</span>` : ""}${when ? `<span class="when">${when}</span>` : ""}${
       opts.noProject ? "" : `<span class="proj">${esc(t.project)}</span>`}${
-      conv ? `<a class="open conv" href="claude://claude.ai${esc(conv.pathname)}" title="${esc("https://claude.ai" + conv.pathname)}" onclick="event.stopPropagation()">💬 Conversation</a>` : ""}${
-      t.done ? "" : openBtn(t.project, linkOf[t.project] ? "" : `Let's work on this task from TASKS.md: "${t.title}"`, "Open", "work")}</div>`;
+      opts.modal ? "" : `<span class="acts">${t.archived ? "" : `<button class="act expand" title="Open in full view" aria-label="Open in full view"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/></svg></button>`}${
+      conv ? `<a class="act" href="claude://claude.ai${esc(conv.pathname)}" title="Open the agent conversation" aria-label="Open the agent conversation" onclick="event.stopPropagation()">💬</a>`
+           : (t.done ? "" : openBtn(t.project, linkOf[t.project] ? "" : `Let's work on this task from TASKS.md: "${t.title}"`, "↗", "act"))}</span>`}</div>`;
   const m = longer;  // only cards with hidden text open on click; if everything is shown, a click does nothing
   // quick edit: double-click the title to rename (Enter saves, Esc cancels); click the date to change it
   if (!t.done && !t.archived) {
@@ -1350,10 +1523,9 @@ function card(t, opts = {}) {
   if (t.archived) c.classList.add("archived");
   // a click anywhere on the card opens or closes its details (links inside still work as links)
   // cards with more to show open the whole task in a popup
-  if (m && !opts.modal) { c.classList.add("has-more"); c.onclick = e => {
-    if (e.target.closest("a, .editing, .when.editable")) return;
-    openTaskModal(t);
-  }; }
+  // clicking the card itself does nothing; the ⤢ button opens the full view
+  const ex = c.querySelector(".act.expand");
+  if (ex) ex.onclick = e => { e.stopPropagation(); openTaskModal(t); };
   if (["status", "date"].includes(state.cols) && !opts.strip && !opts.modal && !t.archived) {
     c.draggable = true;
     c.ondragstart = e => { e.dataTransfer.setData("text/plain", String(DATA.tasks.indexOf(t))); c.classList.add("dragging"); };
@@ -1450,7 +1622,7 @@ function render() {
 
   if (lanesOn()) {  // one row per project, the chosen columns across (ClickUp/monday swimlanes)
     box.className = "lanes"; box.style.gridTemplateColumns = "";
-    const tracks = shown.map(([n]) => state.folded.has(n) ? "46px" : "minmax(240px, 1fr)").join(" ");
+    const tracks = shown.map(([n]) => state.folded.has(n) ? "46px" : "calc(var(--cardw) + 14px)").join(" ");
     box.style.gridTemplateColumns = `150px ${tracks}`;
     box.appendChild(el("div", "lane-corner"));
     shown.forEach(([n, list]) => {
@@ -1521,10 +1693,71 @@ function openTaskModal(t) {
   body.innerHTML = "";
   const head = el("div", "tm-head", `<span class="dot" style="background:${t.colour}"></span>${esc(t.project)} <span class="tm-sec">· ${t.done ? "Done" : esc(t.section)}</span>`);
   const x = el("button", "tm-x", "×"); x.title = "Close (Esc)"; x.setAttribute("aria-label", "Close"); x.onclick = closeTaskModal;
-  head.appendChild(x);
-  body.appendChild(head);
-  body.appendChild(card(t, { modal: true }));
+  head.appendChild(x); body.appendChild(head);
+  if (t.done || t.archived) { body.appendChild(card(t, { modal: true })); box.hidden = false; return; }  // finished: read only
+
+  // every field of the task, saved together (⌘↵ or Save), one ⌘Z undoes it
+  const notes = t.sub.filter(l => !/^  - \[( |x|X)\] /.test(l) && !/^\s*-?\s*blocked by:/i.test(l.trim()))
+    .map(l => l.startsWith("  - ") ? l.slice(4) : l.slice(2)).join("\n");
+  const f = { due: t.due || "", checks: t.checks.map(c => ({ ...c })) };
+  const opt = (list, cur) => list.map(v => `<option${v === cur ? " selected" : ""}>${esc(v)}</option>`).join("");
+  const owners = [...DATA.owners, ...(DATA.owners.length > 1 ? [`${DATA.owners[0]} + ${DATA.owners[1]}`] : [])];
+  const form = el("form", "tm-form");
+  form.innerHTML = `
+    <textarea name="title" class="tm-title" rows="1" aria-label="Title">${esc(t.title)}</textarea>
+    <div class="tm-grid">
+      <label>Status<select name="section">${opt(["Active", "In Progress", "Waiting On", "Someday", "Done"], t.section)}</select></label>
+      <label>Project<select name="project">${opt(DATA.projects.map(p => p.name), t.project)}</select></label>
+      <label>Who<select name="owner"><option value="">Nobody</option>${opt(owners, t.owner)}</select></label>
+      <label>Date<button type="button" class="tm-date"></button></label>
+    </div>
+    <label class="tm-check"><input type="checkbox" name="quick" ${isQuick(t) ? "checked" : ""}> ⚡ Quick: just a yes, a pick or a short prompt</label>
+    <label class="tm-field">Blocked by<input name="blockedBy" placeholder="Title of the task this waits for" value="${esc(t.blockedBy || "")}"></label>
+    <label class="tm-field">Notes<textarea name="notes" rows="4" placeholder="One line per note. Links are fine.">${esc(notes)}</textarea></label>
+    <div class="tm-field">Checklist<div class="tm-steps"></div><button type="button" class="tm-add">+ Add a step</button></div>
+    <div class="tm-foot">
+      ${linkOf[t.project] ? `<a class="tm-link" href="${esc(projectLink(t.project))}">Open project ↗</a>` : ""}
+      ${(() => { const cv = t.links.find(u => /^https:\/\/claude\.ai\/(chat\/|code\/session_)/.test(u)); return cv ? `<a class="tm-link" href="${esc(cv.replace(/^https:\/\/claude\.ai\//, "claude://claude.ai/"))}">💬 Agent conversation</a>` : ""; })()}
+      <span class="tm-sp"></span>
+      <button type="button" class="tm-cancel">Cancel</button><button type="submit" class="tm-save">Save</button>
+    </div>`;
+  const dateBtn = form.querySelector(".tm-date");
+  const drawDate = () => { dateBtn.textContent = f.due ? `${fmt(parse(f.due))} · ${rel(diff(f.due))}` : "No date"; };
+  drawDate();
+  dateBtn.onclick = e => { e.stopPropagation(); openCal(dateBtn, f.due, v => { f.due = v; drawDate(); }); };
+  const steps = form.querySelector(".tm-steps");
+  const drawSteps = () => {
+    steps.innerHTML = "";
+    f.checks.forEach((c, i) => {
+      const row = el("div", "tm-step", `<input type="checkbox" ${c.done ? "checked" : ""}><input type="text" value="${esc(c.text)}" placeholder="Step"><button type="button" title="Remove step" aria-label="Remove step">×</button>`);
+      const [cb, tx, rm] = row.querySelectorAll("input, button");
+      cb.onchange = () => c.done = cb.checked; tx.oninput = () => c.text = tx.value;
+      rm.onclick = () => { f.checks.splice(i, 1); drawSteps(); };
+      steps.appendChild(row);
+    });
+  };
+  drawSteps();
+  form.querySelector(".tm-add").onclick = () => { f.checks.push({ done: false, text: "" }); drawSteps(); steps.querySelector(".tm-step:last-child input[type=text]").focus(); };
+  form.querySelector(".tm-cancel").onclick = closeTaskModal;
+  const ttl = form.querySelector(".tm-title");
+  const grow = el2 => { el2.style.height = "auto"; el2.style.height = el2.scrollHeight + "px"; };
+  ttl.oninput = () => grow(ttl);
+  form.onkeydown = e => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); form.requestSubmit(); } e.stopPropagation(); if (e.key === "Escape") closeTaskModal(); };
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const fields = { title: ttl.value, section: form.section.value, project: form.project.value, owner: form.owner.value,
+      due: f.due, quick: form.quick.checked, blockedBy: form.blockedBy.value, notes: form.notes.value, checks: f.checks };
+    try {
+      const r = await fetch("/update", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ project: t.project, line: t.line, raw: t.raw, fields }) });
+      const msg = await r.text();
+      if (r.ok) { sessionStorage.setItem("toast", `${msg}. Press ${UNDO_KEY} to undo.`); location.reload(); }
+      else { toast(msg); if (r.status === 409) setTimeout(() => location.reload(), 1500); }
+    } catch (err) { toast("Couldn't reach the server."); }
+  };
+  body.appendChild(form);
   box.hidden = false;
+  grow(ttl); ttl.focus();
 }
 function closeTaskModal() { document.getElementById("taskmodal").hidden = true; closeCal(); }
 function closeCal() { if (calEl) { calEl.remove(); calEl = null; } }
