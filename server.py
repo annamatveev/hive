@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Hive: all projects' TASKS.md files on one live page, served on this Mac only.
+"""Hive: all projects' TASKS.md files on one live page, served on this computer only.
 
-Run:    python3 server.py                 # http://localhost:8765 (127.0.0.1 only, read only)
+Run:    python3 server.py                 # http://localhost:8765 (127.0.0.1 only)
+Demo:   python3 server.py --demo          # sample projects on http://localhost:8766, your files untouched
+Digest: python3 server.py --today         # what's due, stale and quick, as text
 Static: python3 server.py --build out.html
 Standard library only. Every page load reads the TASKS.md files fresh; an open page checks
 every 1.5 seconds and reloads when any file changes (TASKS.md or this server.py,
@@ -18,6 +20,86 @@ import re
 import sys
 import threading
 import time
+
+def _make_demo():
+    """Write sample projects to a temp folder and point Hive at it (for --demo)."""
+    import tempfile
+    base = pathlib.Path(tempfile.mkdtemp(prefix="hive-demo-"))
+    t = datetime.date.today()
+
+    def d(n):
+        x = t + datetime.timedelta(days=n)
+        return f"{x.strftime('%b')} {x.day}"
+
+    iso = lambda n: (t + datetime.timedelta(days=n)).isoformat()  # noqa: E731
+    files = {
+        "bakery-site": f"""# Tasks
+
+## Active
+- [ ] **Approve the new menu photos** - Dana, due {d(0)}
+- [ ] **Fix the checkout button on mobile** - Claude, due {d(-1)}
+- [ ] **Write the "about us" page** - Dana + Claude, due {d(4)}
+- [ ] **Pick a color for the holiday banner** - Dana, due {d(9)}
+  - Two options in the shared folder.
+
+## In Progress
+- [ ] **Speed up the gallery page** - Claude
+
+## Waiting On
+- [ ] **Domain transfer from the old host** - Dana, since {d(-8)}
+
+## Someday
+- [ ] **Online gift cards** - Dana
+
+## Done
+- [x] ~~Set up the order form~~ ({iso(-1)})
+""",
+        "podcast": f"""# Tasks
+
+## Active
+- [ ] **Record episode 12 with Sam** - Dana, on {d(2)}
+- [ ] **Edit the intro music** - Claude, due {d(0)}
+- [ ] **Decide the guest for episode 13** - Dana, due {d(5)}
+- [ ] **Draft show notes for episode 11** - Claude
+
+## In Progress
+
+## Waiting On
+- [ ] **Sponsor answer about the spring slot** - Dana, since {d(-3)}
+
+## Someday
+
+## Done
+- [x] ~~Publish episode 10~~ ({iso(-2)})
+""",
+        "garden": f"""# Tasks
+
+## Active
+- [ ] **Order tomato seeds** - Dana, due {d(3)}
+- [ ] **Plan the spring beds layout** - Dana + Claude, due {d(12)}
+
+## Waiting On
+
+## Someday
+- [ ] **Build a small greenhouse** - Dana
+
+## Done
+- [x] ~~Clear the old beds~~ ({iso(-4)})
+""",
+    }
+    for folder, text in files.items():
+        (base / "home" / folder).mkdir(parents=True)
+        (base / "home" / folder / "TASKS.md").write_text(text, encoding="utf-8")
+    (base / "hive").mkdir()
+    (base / "hive" / "projects.json").write_text(json.dumps({"owners": ["Dana", "Claude"], "projects": [
+        ["Bakery site", "bakery-site", "#b9532f"], ["Podcast", "podcast", "#2f6fb9"], ["Garden", "garden", "#3f8f5a"]]}))
+    os.environ.update(TASKS_ROOT=str(base / "home"), HIVE_HOME=str(base / "hive"),
+                      TASKS_PORT=os.environ.get("TASKS_PORT", "8766"))
+    print(f"Demo data in {base}", flush=True)
+
+
+if "--demo" in sys.argv:
+    _make_demo()
 
 ROOT = pathlib.Path(os.environ.get("TASKS_ROOT", pathlib.Path.home()))
 HERE = pathlib.Path(__file__).resolve().parent
@@ -409,6 +491,61 @@ def first_seen(tasks, today):
     return tasks
 
 
+QUICK_WORDS = re.compile(r"\b(approve|approval|yes|decide|decision|pick|choose|confirm|ok|okay|paste|send the prompt|reply)\b", re.I)
+
+
+def digest():
+    """A short plain-text summary: overdue, due today, stale, quick ones, Claude's in-progress work."""
+    today = datetime.date.today()
+    tasks = []
+    for name, colour, p in files():
+        if p.exists():
+            try:
+                tasks += parse_file(name, colour, p, today)
+            except Exception:
+                pass
+    first_seen(tasks, today)
+    open_ = [t for t in tasks if not t["done"]]
+    me = OWNERS[0]
+
+    def days(iso):
+        return (datetime.date.fromisoformat(iso) - today).days
+
+    def line(t, note=""):
+        who = f" ({t['owner']})" if t["owner"] else ""
+        return f"- {t['project']}: {t['title']}{who}{note}"
+
+    active = [t for t in open_ if t["section"] == "Active" and t["due"]]
+    over = sorted([t for t in active if days(t["due"]) < 0], key=lambda t: t["due"])
+    now = [t for t in active if days(t["due"]) == 0]
+    soon = sorted([t for t in active if 0 < days(t["due"]) <= 2], key=lambda t: t["due"])
+    stale = []
+    for t in open_:
+        if t["section"] in ("In Progress", "Waiting On"):
+            n = -days(t["since"] or t["inSectionSince"])
+            if n > 5:
+                stale.append((t, n))
+    text = lambda t: f"{t['title']} {t['rest']}"  # noqa: E731
+    quick = [t for t in open_ if "#notquick" not in text(t).lower() and ("#quick" in text(t).lower()
+             or (me in t["owner"] and QUICK_WORDS.search(text(t))))]
+    working = [t for t in open_ if t["section"] == "In Progress"]
+    out = [f"Hive, {today.strftime('%A, %B')} {today.day}", ""]
+    sections = [
+        ("Overdue", [line(t, f", {-days(t['due'])} day{'s' if -days(t['due']) > 1 else ''} late") for t in over]),
+        ("Due today", [line(t) for t in now]),
+        ("Next 2 days", [line(t, f", {'tomorrow' if days(t['due']) == 1 else 'in 2 days'}") for t in soon]),
+        ("Stuck for more than 5 days", [line(t, f", {n} days in {t['section']}") for t, n in stale]),
+        (f"Quick ones for {me}", [line(t) for t in quick]),
+        ("In progress now", [line(t) for t in working]),
+    ]
+    for head, rows in sections:
+        if rows:
+            out += [f"{head}:", *rows, ""]
+    if len(out) == 2:
+        out.append("Nothing due, stuck or waiting on you. Nice.")
+    return "\n".join(out).rstrip() + "\n"
+
+
 def files():
     return [(name, colour, ROOT / folder / "TASKS.md") for name, folder, colour in projects()]
 
@@ -462,6 +599,8 @@ class Handler(BaseHTTPRequestHandler):
             body, kind = render().encode(), "text/html; charset=utf-8"
         elif path == "/version":
             body, kind = version().encode(), "text/plain"
+        elif path == "/today":
+            body, kind = digest().encode(), "text/plain; charset=utf-8"
         else:
             self.send_error(404)
             return
@@ -537,6 +676,9 @@ def main():
         out = pathlib.Path(sys.argv[2])
         out.write_text(render(), encoding="utf-8")
         print(f"wrote {out}")
+        return
+    if "--today" in sys.argv:
+        print(digest(), end="")
         return
     port = int(os.environ.get("TASKS_PORT", "8765"))
     print(f"Hive on http://localhost:{port}", flush=True)
@@ -657,6 +799,26 @@ TEMPLATE = r"""<!DOCTYPE html>
   .flag { font-size: 10.5px; font-weight: 600; border-radius: 5px; padding: 1px 6px; white-space: nowrap; }
   .flag.stale { color: var(--amber); background: color-mix(in srgb, var(--amber) 14%, transparent); }
   .quick, .bell { font-size: 11.5px; }
+  .live { display:inline-flex; align-items:center; gap: 5px; font-size: 11px; font-weight: 600; color: var(--claude); white-space: nowrap; }
+  .live i { width: 7px; height: 7px; border-radius: 50%; background: var(--claude); box-shadow: 0 0 0 0 var(--claude); animation: pulse 1.8s ease-out infinite; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--claude) 60%, transparent); } 100% { box-shadow: 0 0 0 7px transparent; } }
+  @media (prefers-reduced-motion: reduce) { .live i { animation: none; } }
+  .task:focus { outline: 2px solid var(--honey); outline-offset: 1px; }
+  .task.flash { animation: flash 1.2s ease-out; }
+  @keyframes flash { 0%, 40% { box-shadow: 0 0 0 3px var(--honey); } 100% { box-shadow: var(--shadow); } }
+  .overlay { position: fixed; inset: 0; z-index: 30; background: rgba(10,10,14,.45); display:flex; align-items:flex-start; justify-content:center; padding-top: 12vh; }
+  .overlay[hidden] { display: none; }
+  .panel { width: min(620px, 92vw); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-up); overflow: hidden; }
+  .panel input { width: 100%; border: none; outline: none; background: transparent; padding: 14px 16px; font-size: 15px; border-bottom: 1px solid var(--line); }
+  .results { max-height: 50vh; overflow-y: auto; padding: 6px; }
+  .result { display:flex; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 8px; cursor: pointer; font-size: 13.5px; }
+  .result .r-meta { margin-left: auto; color: var(--faint); font-size: 12px; white-space: nowrap; }
+  .result.sel, .result:hover { background: var(--col); }
+  .result.done .r-title { text-decoration: line-through; color: var(--faint); }
+  .panel .hint { padding: 8px 14px; font-size: 11.5px; color: var(--faint); border-top: 1px solid var(--line); }
+  .keys { padding: 16px 18px; display:grid; grid-template-columns: auto 1fr; gap: 8px 16px; font-size: 13px; }
+  kbd { font: 600 11.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; border: 1px solid var(--line2); border-bottom-width: 2px; border-radius: 5px; padding: 3px 6px; background: var(--bg); }
+  .kbd-hint { margin-left: auto; color: var(--faint); font-size: 12px; cursor: pointer; }
   .title.editing { outline: 2px solid var(--honey); outline-offset: 2px; border-radius: 4px; cursor: text; }
   .when.editable { cursor: pointer; } .when.editable:hover { box-shadow: inset 0 0 0 1px var(--line2); }
   .when.add-date { opacity: 0; color: var(--faint); background: transparent; border: 1px dashed var(--line2); }
@@ -717,6 +879,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   </form>
   <div class="toolbar">
     <div class="bar" id="views"></div>
+    <span class="kbd-hint" id="kbdhint" title="Keyboard shortcuts"><kbd>⌘K</kbd> search · <kbd>?</kbd> keys</span>
     <div class="bar filters">
       <div class="seg" id="owners"></div>
       <div id="quickbtn"></div>
@@ -727,6 +890,25 @@ TEMPLATE = r"""<!DOCTYPE html>
   <div id="groups"></div>
   <footer id="foot"></footer>
   <div id="toast"></div>
+  <div class="overlay" id="search" hidden><div class="panel">
+    <input id="q" placeholder="Search all tasks…" aria-label="Search all tasks" autocomplete="off">
+    <div class="results" id="results"></div>
+    <div class="hint">↑ ↓ to choose · Enter to jump to it · Esc to close</div>
+  </div></div>
+  <div class="overlay" id="help" hidden><div class="panel">
+    <div class="keys">
+      <kbd>⌘K</kbd><span>Search all tasks (or <kbd>/</kbd>)</span>
+      <kbd>J</kbd><span>Next card</span>
+      <kbd>K</kbd><span>Previous card</span>
+      <kbd>Enter</kbd><span>Show or hide the card's details</span>
+      <kbd>E</kbd><span>Edit the title</span>
+      <kbd>D</kbd><span>Mark done</span>
+      <kbd>O</kbd><span>Open the project in Claude</span>
+      <kbd>⌘Z</kbd><span>Undo the last change</span>
+      <kbd>?</kbd><span>This help</span>
+    </div>
+    <div class="hint">Esc to close</div>
+  </div></div>
 </main>
 <script>
 const DATA = /*DATA*/null;
@@ -742,7 +924,7 @@ function rel(n) {
   return n > 0 ? `in ${n} days` : `${-n} days ago`;
 }
 const byDue = (a, b) => (a.due || "9999").localeCompare(b.due || "9999");
-const COLS = [["status", "By status"], ["date", "By date"], ["project", "By project"], ["list", "List"]];
+const COLS = [["status", "By status"], ["date", "By date"], ["project", "By project"], ["done", "Done this week"], ["list", "List"]];
 const LANES = [["project", "By project"], ["none", "None"]];
 const STATUS = [["Active", "Active"], ["In progress", "In Progress"], ["Waiting on", "Waiting On"], ["Someday", "Someday"], ["Done (last 7 days)", "Done"]];
 const ST_CLASS = { "Active": "st-active", "In progress": "st-progress", "Waiting on": "st-waiting", "Someday": "st-someday", "Done (last 7 days)": "st-done" };
@@ -831,6 +1013,7 @@ function isQuick(t) {
 function ownersOf(t) { return (t.owner || "").split(/\s*\+\s*/).filter(Boolean); }
 function card(t, opts = {}) {
   const c = el("div", "task");
+  c.tabIndex = 0; c.dataset.i = DATA.tasks.indexOf(t);
   const n = t.due ? diff(t.due) : null;
   if (t.done) c.classList.add("done");
   if (n !== null && n < 0 && !t.done) c.classList.add("over");
@@ -847,6 +1030,7 @@ function card(t, opts = {}) {
   t.notes.forEach(x => more.push(`<li>${esc(x)}</li>`));
   t.links.forEach(u => /^https?:\/\//.test(u) && more.push(`<li><a href="${esc(u)}" target="_blank" rel="noopener">${u.includes("notion") ? "old Notion page" : esc(u)}</a></li>`));
   const stuck = staleDays(t);
+  const live = !t.done && t.section === "In Progress";
   // a "Conversation: <claude.ai link>" sub-bullet becomes an "Open conversation" link (opens in the Claude app)
   // only exact claude.ai chat/session paths, rebuilt from the checked path (no query), so a link can't smuggle anything in
   const conv = t.links.map(u => { try { return new URL(u); } catch (e) { return null; } })
@@ -854,7 +1038,7 @@ function card(t, opts = {}) {
       && /^\/(chat\/[A-Za-z0-9_-]{1,80}|code\/session_[A-Za-z0-9_-]{1,80})$/.test(x.pathname));
   const sched = !t.done && t.due && /\bon\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/i.test(t.rest);
   c.innerHTML = `<div class="title">${esc(t.title)}</div>
-    <div class="meta">${badges(ownersOf(t))}${isQuick(t) ? `<span class="quick" title="Quick: a yes, a pick or a prompt">⚡</span>` : ""}${
+    <div class="meta">${live ? `<span class="live" title="Being worked on now"><i></i>${ownersOf(t).includes("Claude") ? "Claude is on it" : "In progress"}</span>` : ""}${badges(ownersOf(t))}${isQuick(t) ? `<span class="quick" title="Quick: a yes, a pick or a prompt">⚡</span>` : ""}${
       !t.done && !t.due ? `<span class="when add-date" title="Add a date">＋ date</span>` : ""}${
       sched ? `<span class="bell" title="Scheduled for that day">🔔</span>` : ""}${
       stuck ? `<span class="flag stale" title="In ${esc(t.section)} for ${stuck} days">${stuck}d in ${t.section === "In Progress" ? "progress" : "waiting"}</span>` : ""}${when ? `<span class="when">${when}</span>` : ""}${
@@ -974,6 +1158,12 @@ function render() {
   // The columns: [name, tasks, colour, TASKS.md section a drop moves to]
   let shown;
   if (state.cols === "status") shown = STATUS.map(([n, section]) => [n, bySection[n], null, section]);
+  else if (state.cols === "done") {  // weekly review: what got finished in the last 7 days, per project
+    const doneAll = DATA.tasks.filter(t => t.done && state.projects.has(t.project) && (!t.doneOn || diff(t.doneOn) >= -7)
+      && (state.owner === "All" || ownersOf(t).includes(state.owner)));
+    shown = DATA.projects.filter(pr => state.projects.has(pr.name)).map(pr =>
+      [pr.name, doneAll.filter(t => t.project === pr.name).sort((a, b) => (b.doneOn || "").localeCompare(a.doneOn || "")), pr.colour]);
+  }
   else if (state.cols === "project") shown = DATA.projects.filter(pr => state.projects.has(pr.name)).map(pr =>
     [pr.name, [...open.filter(t => t.project === pr.name).sort(byDue), ...done7.filter(t => t.project === pr.name)], pr.colour]);
   else {
@@ -1062,6 +1252,73 @@ async function moveTo(t, to) {
     else { toast(msg); if (r.status === 409) setTimeout(() => location.reload(), 1500); }
   } catch (e) { toast("Couldn't reach the server."); }
 }
+// ⌘K search across every task (filters ignored), Enter jumps to the card
+const searchBox = document.getElementById("search"), q = document.getElementById("q"), results = document.getElementById("results");
+let hits = [], sel = 0;
+function openSearch() { searchBox.hidden = false; q.value = ""; runSearch(); q.focus(); }
+function closeOverlays() { searchBox.hidden = true; document.getElementById("help").hidden = true; }
+function runSearch() {
+  const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+  hits = DATA.tasks.filter(t => { const h = `${t.title} ${t.rest} ${t.project} ${t.notes.join(" ")}`.toLowerCase(); return words.every(w => h.includes(w)); })
+    .sort((a, b) => (a.done - b.done) || byDue(a, b)).slice(0, 40);
+  sel = 0; drawHits();
+}
+function drawHits() {
+  results.innerHTML = hits.length ? "" : `<div class="empty">No tasks match.</div>`;
+  hits.forEach((t, i) => {
+    const r = el("div", "result" + (i === sel ? " sel" : "") + (t.done ? " done" : ""),
+      `<span class="dot" style="background:${t.colour}"></span><span class="r-title">${esc(t.title)}</span><span class="r-meta">${esc(t.project)} · ${esc(t.section)}${t.due ? " · " + fmt(parse(t.due)) : ""}</span>`);
+    r.onclick = () => jumpTo(t); results.appendChild(r);
+  });
+  results.querySelector(".sel")?.scrollIntoView({ block: "nearest" });
+}
+q.oninput = runSearch;
+q.onkeydown = e => {
+  if (e.key === "ArrowDown") { sel = Math.min(sel + 1, hits.length - 1); drawHits(); e.preventDefault(); }
+  else if (e.key === "ArrowUp") { sel = Math.max(sel - 1, 0); drawHits(); e.preventDefault(); }
+  else if (e.key === "Enter" && hits[sel]) jumpTo(hits[sel]);
+  else if (e.key === "Escape") closeOverlays();
+  e.stopPropagation();
+};
+searchBox.onclick = e => { if (e.target === searchBox) closeOverlays(); };
+document.getElementById("help").onclick = e => { if (e.target.id === "help") closeOverlays(); };
+document.getElementById("kbdhint").onclick = () => { document.getElementById("help").hidden = false; };
+function jumpTo(t) {
+  closeOverlays();
+  const i = DATA.tasks.indexOf(t);
+  let c = document.querySelector(`#groups .task[data-i="${i}"]`);
+  if (!c) {  // hidden by a filter or view: show everything, in status columns
+    state.owner = "All"; state.quick = false; state.projects = new Set(DATA.projects.map(p => p.name));
+    if (t.done && state.cols !== "done") state.cols = "done"; else if (!t.done && !["status", "date"].includes(state.cols)) state.cols = "status";
+    state.folded.delete(t.done ? "Done (last 7 days)" : ""); render();
+    c = document.querySelector(`#groups .task[data-i="${i}"]`);
+  }
+  if (c) { c.scrollIntoView({ block: "center", behavior: "smooth" }); c.focus({ preventScroll: true }); c.classList.remove("flash"); void c.offsetWidth; c.classList.add("flash"); }
+  else toast("That task is in a folded column or an older Done item.");
+}
+// Keyboard: J/K move between cards, Enter details, E edit, D done, O open, ? help, / or ⌘K search
+document.addEventListener("keydown", e => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openSearch(); return; }
+  if (e.key === "Escape") { closeOverlays(); return; }
+  if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest("input, textarea, select, [contenteditable=true], [contenteditable=plaintext-only]")) return;
+  const cards = [...document.querySelectorAll("#groups .task")];
+  const cur = document.activeElement?.closest?.(".task");
+  const t = cur ? DATA.tasks[+cur.dataset.i] : null;
+  const k = e.key;
+  if (k === "/") { e.preventDefault(); openSearch(); }
+  else if (k === "?") { document.getElementById("help").hidden = false; }
+  else if (k === "j" || k === "k") {
+    if (!cards.length) return;
+    let i = cur ? cards.indexOf(cur) : -1;
+    i = k === "j" ? Math.min(i + 1, cards.length - 1) : Math.max(i - 1, 0);
+    cards[i].focus(); cards[i].scrollIntoView({ block: "nearest" });
+  }
+  else if (!t) return;
+  else if (k === "Enter") { cur.click(); }
+  else if (k === "e" && !t.done) { e.preventDefault(); cur.querySelector(".title").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); }
+  else if (k === "d" && !t.done) { moveTo(t, "Done"); }
+  else if (k === "o") { const a = cur.querySelector(".open.work, .open"); if (a) location.href = a.href; }
+});
 // Cmd+Z / Ctrl+Z undoes the last move, in the TASKS.md file itself
 const UNDO_KEY = /Mac/.test(navigator.platform) ? "⌘Z" : "Ctrl+Z";
 document.addEventListener("click", e => {

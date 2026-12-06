@@ -23,6 +23,9 @@ with one click. It runs on your own computer and reads plain files, so nothing l
 - Columns by status, date or project, with optional swimlanes per project.
 - Drag a card to move the task in its `TASKS.md`. ⌘Z / Ctrl+Z undoes it.
 - Quick add, a Today strip, ⚡ quick tasks, stale flags, and one click into the project in Claude.
+- See what Claude is working on right now: In progress cards pulse, with a link to the conversation.
+- ⌘K search across every task, a "Done this week" view, and keyboard shortcuts (J/K, E, D, O, press ? for all).
+- `/hive today` gives a short digest in chat; `/hive demo` opens a sample board to try it safely.
 - Refreshes by itself when any `TASKS.md` changes. Standard library Python only, listens on this
   computer only (127.0.0.1), no accounts, nothing leaves your computer.
 

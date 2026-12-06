@@ -10,6 +10,7 @@ case "$(uname -s)" in
     systemctl --user disable --now hive.service 2>/dev/null || true
     rm -f "$HOME/.config/systemd/user/hive.service"
     # the no-systemd fallback: stop only this copy's server, owned by you
-    pkill -u "$(id -u)" -f "python[0-9.]* $DIR/server\.py$" 2>/dev/null || true ;;
+    DIR_RE=$(printf '%s' "$DIR" | sed 's/[][\\.^$*+?(){}|]/\\&/g')  # the path, escaped for the pattern
+    pkill -u "$(id -u)" -f "python[0-9.]* $DIR_RE/server\.py$" 2>/dev/null || true ;;
 esac
 echo "Stopped."
