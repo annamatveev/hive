@@ -1258,6 +1258,13 @@ TEMPLATE = r"""<!DOCTYPE html>
   .tpick-q:focus { outline: none; border-color: var(--honey); }
   .tpick-list { max-height: 260px; overflow-y: auto; overscroll-behavior: contain; display: grid; gap: 1px; }
   .tp-proj { margin-left: auto; font-size: 11px; color: var(--faint); flex: none; padding-left: 8px; }
+  .tm-notes-head { display: flex; align-items: center; gap: 8px; }
+  .tm-edit-notes { border: 0; background: none; color: var(--accent); font: 600 11.5px inherit; font-family: inherit; cursor: pointer; padding: 0; }
+  .tm-md { font-size: 13.5px; line-height: 1.5; font-weight: 400; color: var(--ink); border: 1px solid transparent; border-radius: 8px; padding: 6px 8px; margin: 0 -8px; cursor: text; }
+  .tm-md:hover { border-color: var(--line); background: var(--bg); }
+  .tm-md p, .tm-md ul { margin: 0 0 6px; } .tm-md ul { padding-left: 18px; } .tm-md h4 { margin: 8px 0 4px; font-size: 13.5px; }
+  .tm-md a, .details a, .preview a { color: var(--accent); }
+  .tm-md code, .details code, .preview code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--col); padding: 1px 4px; border-radius: 4px; }
   .tm-quick { justify-self: start; border: 1px solid var(--line); background: var(--surface); color: var(--soft); border-radius: 999px; padding: 4px 12px; font: 500 12.5px inherit; font-family: inherit; cursor: pointer; }
   .tm-quick[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: color-mix(in srgb, var(--honey) 60%, var(--line)); font-weight: 650; }
   .tm-date.pill { font-weight: 500; }
@@ -1419,6 +1426,44 @@ function openBtn(project, prompt, label, cls = "") {
 }
 
 function el(tag, cls, html) { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
+// A tiny Markdown renderer for task notes (no libraries). Text is escaped first, then only a few
+// safe tags are added back: bold, italic, code, http(s) links, headings and lists.
+function mdInline(src) {
+  let h = esc(String(src));
+  const keep = [];
+  h = h.replace(/`([^`]+)`/g, (_, c) => { keep.push(`<code>${c}</code>`); return `\u0000${keep.length - 1}\u0000`; });
+  h = h.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, txt, url) => { keep.push(`<a href="${url}" target="_blank" rel="noopener">${txt}</a>`); return `\u0000${keep.length - 1}\u0000`; });
+  h = h.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, (_, pre, url) => {
+    const short = url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+    keep.push(`<a href="${url}" target="_blank" rel="noopener">${short.length > 40 ? short.slice(0, 38) + "…" : short}</a>`);
+    return `${pre}\u0000${keep.length - 1}\u0000`;
+  });
+  h = h.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/(^|[^*\w])\*([^*\s][^*]*)\*(?!\w)/g, "$1<i>$2</i>").replace(/~~([^~]+)~~/g, "<s>$1</s>");
+  return h.replace(/\u0000(\d+)\u0000/g, (_, i) => keep[+i]);
+}
+function mdBlock(src) {
+  const out = []; let list = false;
+  for (const raw of String(src).split("\n")) {
+    const line = raw.trimEnd();
+    const li = line.match(/^\s*[-*]\s+(.*)$/), hd = line.match(/^(#{1,3})\s+(.*)$/);
+    if (li) { if (!list) { out.push("<ul>"); list = true; } out.push(`<li>${mdInline(li[1])}</li>`); continue; }
+    if (list) { out.push("</ul>"); list = false; }
+    if (hd) out.push(`<h4>${mdInline(hd[2])}</h4>`);
+    else if (line.trim()) out.push(`<p>${mdInline(line)}</p>`);
+  }
+  if (list) out.push("</ul>");
+  return out.join("");
+}
+// a task's notes as written (Markdown), without checklist items and the blocked-by line
+function noteLines(t) {
+  const out = [];
+  t.sub.forEach(l => {
+    if (/^  - \[( |x|X)\] /.test(l) || /^\s*-?\s*blocked by:/i.test(l.trim())) return;
+    if (l.startsWith("  - ")) out.push(l.slice(4).trim());
+    else if (out.length) out[out.length - 1] += " " + l.trim();
+  });
+  return out.filter(Boolean);
+}
 function esc(s) { return s.replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c])); }
 function chip(label, pressed, onClick, colour) {
   const b = el("button", "chip", (colour ? `<span class="dot" style="background:${colour}"></span>` : "") + esc(label));
@@ -1489,8 +1534,8 @@ function card(t, opts = {}) {
   if (t.since) more.push(`<li>Since ${fmt(parse(t.since))} (${-diff(t.since)} days)</li>`);
   if (t.blocked) more.push(`<li>Blocked by: <b>${esc(t.blockedBy)}</b>${t.blockedByProject && t.blockedByProject !== t.project ? ` (${esc(t.blockedByProject)})` : ""}</li>`);
   t.checks.forEach(x => more.push(`<li class="check${x.done ? " ok" : ""}">${x.done ? "☑" : "☐"} ${esc(x.text)}</li>`));
-  t.notes.forEach(x => more.push(`<li${/^paused\b/i.test(x) ? ' class="pausenote"' : ""}>${esc(x)}</li>`));
-  t.links.forEach(u => /^https?:\/\//.test(u) && more.push(`<li><a href="${esc(u)}" target="_blank" rel="noopener">${u.includes("notion") ? "old Notion page" : esc(u)}</a></li>`));
+  const mdNotes = noteLines(t);
+  mdNotes.forEach(x => more.push(`<li${/^paused\b/i.test(x) ? ' class="pausenote"' : ""}>${mdInline(x)}</li>`));
   const stuck = staleDays(t);
   const live = !t.done && t.section === "In Progress";
   const pause = !t.done && t.notes.slice().reverse().find(n => /^paused\b/i.test(n));
@@ -1506,14 +1551,14 @@ function card(t, opts = {}) {
   // the date already has its own chip, so leave "due Dec 9" out of the preview
   const extraNoDate = extra.replace(/\b(due|on|by|from|starts?|until|before|after|arrives)\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2}(\s*-\s*\d{1,2})?/gi, "")
     .replace(/^[\s,;:–-]+|[\s,;:–-]+$/g, "").replace(/^\((.*)\)$/, "$1").trim();
-  const previewText = (extraNoDate && !t.done ? extraNoDate : t.notes.find(n => !/^paused\b/i.test(n))) || "";
-  if (extraNoDate && !t.done) more.unshift(`<li>${esc(extraNoDate)}</li>`);
+  const previewText = (extraNoDate && !t.done ? extraNoDate : mdNotes.find(n => !/^paused\b/i.test(n))) || "";
+  if (extraNoDate && !t.done) more.unshift(`<li>${mdInline(extraNoDate)}</li>`);
   // the rest of the details, minus the line already shown as the preview
-  const shownLi = previewText ? `<li>${esc(previewText)}</li>` : null;
+  const shownLi = previewText ? `<li>${mdInline(previewText)}</li>` : null;
   const restItems = more.filter((li, i) => li !== shownLi || more.indexOf(li) !== i);
   const longer = restItems.length > 0 || previewText.length > 70;
   c.innerHTML = `<div class="title">${esc(t.title)}</div>${
-    previewText ? `<div class="preview">${esc(previewText)}</div>` : ""}<ul class="details"${opts.modal ? "" : " hidden"}>${restItems.join("")}</ul>
+    previewText ? `<div class="preview">${mdInline(previewText)}</div>` : ""}<ul class="details"${opts.modal ? "" : " hidden"}>${restItems.join("")}</ul>
     <div class="meta">${live ? `<span class="live" title="Being worked on now"><i></i>${ownersOf(t).includes("Claude") ? "Claude is on it" : "In progress"}</span>` : ""}${badges(ownersOf(t))}${isQuick(t) ? `<span class="quick" title="Quick: a yes, a pick or a prompt">⚡</span>` : ""}${
       !t.done && !t.due ? `<span class="when add-date" title="Add date" aria-label="Add date"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2" y="3" width="12" height="11" rx="2"/><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3"/></svg></span>` : ""}${
       sched ? `<span class="bell" title="Scheduled for that day">🔔</span>` : ""}${
@@ -1742,7 +1787,9 @@ function openTaskModal(t) {
     </div>
     <button type="button" class="tm-quick" aria-pressed="${isQuick(t)}" title="Just a yes, a pick or a short prompt">⚡ Quick</button>
     <div class="tm-field">Blocked by<div data-pick="blocked"></div></div>
-    <label class="tm-field">Notes<textarea name="notes" rows="4" placeholder="One line per note. Links are fine.">${esc(notes)}</textarea></label>
+    <div class="tm-field"><span class="tm-notes-head">Notes <button type="button" class="tm-edit-notes">Edit</button></span>
+      <div class="tm-md" tabindex="0" title="Click to edit">${notes.trim() ? mdBlock(notes) : `<span class="muted">No notes yet. Click to add (Markdown works: **bold**, [links](https://…), - lists).</span>`}</div>
+      <textarea name="notes" rows="5" hidden placeholder="Markdown: **bold**, *italic*, \`code\`, [link](https://…), # heading, - list">${esc(notes)}</textarea></div>
     <div class="tm-field">Checklist<div class="tm-steps"></div><button type="button" class="tm-add">+ Add a step</button></div>
     <div class="tm-foot">
       ${linkOf[t.project] ? `<a class="tm-link" href="${esc(projectLink(t.project))}">Open project ↗</a>` : ""}
@@ -1761,6 +1808,15 @@ function openTaskModal(t) {
   Object.entries(pickers).forEach(([k, pk]) => form.querySelector(`[data-pick="${k}"]`).replaceWith(pk.el));
   const qb = form.querySelector(".tm-quick");
   qb.onclick = () => qb.setAttribute("aria-pressed", qb.getAttribute("aria-pressed") !== "true");
+  const mdView = form.querySelector(".tm-md"), mdArea = form.notes, mdBtn = form.querySelector(".tm-edit-notes");
+  const editNotes = on => {
+    mdArea.hidden = !on; mdView.hidden = on; mdBtn.textContent = on ? "Preview" : "Edit";
+    if (on) { mdArea.focus(); mdArea.style.height = "auto"; mdArea.style.height = Math.max(110, mdArea.scrollHeight) + "px"; }
+    else mdView.innerHTML = mdArea.value.trim() ? mdBlock(mdArea.value) : `<span class="muted">No notes yet. Click to add.</span>`;
+  };
+  mdBtn.onclick = () => editNotes(mdArea.hidden);
+  mdView.onclick = e => { if (!e.target.closest("a")) editNotes(true); };
+  mdView.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); editNotes(true); } };
   const dateBtn = form.querySelector(".tm-date");
   const drawDate = () => { dateBtn.textContent = f.due ? `${fmt(parse(f.due))} · ${rel(diff(f.due))}` : "No date"; };
   drawDate();
