@@ -546,9 +546,9 @@ TEMPLATE = r"""<!DOCTYPE html>
   .sub:first-of-type { margin-top: 2px; }
   .sub.warn { color: var(--warn); }
   /* cards */
-  .task { position: relative; background:var(--surface); border-radius: var(--r); padding: 9px 11px 8px 13px; margin-bottom: 6px; box-shadow: var(--shadow); border: 1px solid var(--line); transition: box-shadow .15s, border-color .15s; }
+  .task { position: relative; background:var(--surface); border-radius: var(--r); padding: 9px 11px 8px 13px; margin-bottom: 6px; box-shadow: var(--shadow); border: 1px solid var(--line); transition: background .12s, border-color .12s; }
   .task::before { content:""; position:absolute; left:0; top:8px; bottom:8px; width:3px; border-radius: 0 3px 3px 0; background: var(--c); }
-  .task:hover { box-shadow: var(--shadow-up); border-color: var(--line2); }
+  .task:hover { border-color: var(--line2); background: color-mix(in srgb, var(--surface) 92%, var(--ink)); }  /* quiet: a slight tint, no jump */
   .task.has-more { cursor: pointer; }
   .title { font-weight: 550; font-size: 13.5px; line-height: 1.35; }
   .done .title { text-decoration: line-through; text-decoration-color: var(--faint); color: var(--faint); }
@@ -565,9 +565,11 @@ TEMPLATE = r"""<!DOCTYPE html>
   .open.work { margin-left: auto; padding: 2px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--soft); font-size: 11.5px; font-weight: 600; }
   .open.work:hover { background: var(--honey); border-color: var(--honey); color: #2b1d03; }
   /* sits in the card's bottom-right corner, over the meta row, so the card never grows on hover */
-  .task .open.work { position: absolute; right: 8px; bottom: 7px; margin: 0; opacity: 0; transition: opacity .12s;
-    background: var(--surface); box-shadow: -10px 0 8px var(--surface); padding: 2px 8px; font-size: 11px; }
-  .meta { flex-wrap: nowrap; overflow: hidden; }
+  /* in the bottom row, with its space kept, so it never covers the date or project and the card never grows */
+  .task .open.work { flex: none; margin-left: auto; opacity: 0; transition: opacity .12s; padding: 1px 8px; font-size: 11px; }
+  .meta { flex-wrap: nowrap; }
+  .meta > * { flex: none; }
+  .meta .proj { flex: 0 1 auto; min-width: 0; }
   .task:hover .open.work, .task:focus-within .open.work { opacity: 1; }
   .details { margin: 8px 0 0; padding: 8px 0 0 16px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--soft); }
   .details a { color: var(--accent); word-break: break-all; }
@@ -750,7 +752,7 @@ function card(t, opts = {}) {
       stuck ? `<span class="flag stale" title="In ${esc(t.section)} for ${stuck} days">${stuck}d in ${t.section === "In Progress" ? "progress" : "waiting"}</span>` : ""}${when ? `<span class="when">${when}</span>` : ""}${
       opts.noProject ? "" : `<span class="proj">${esc(t.project)}</span>`}${
       conv ? `<a class="open conv" href="${esc(conv.replace(/^https:\/\/claude\.ai\//, "claude://claude.ai/"))}" title="Open the conversation about this task" onclick="event.stopPropagation()">💬 Conversation</a>` : ""}${
-      t.done ? "" : openBtn(t.project, linkOf[t.project] ? "" : `Let's work on this task from TASKS.md: "${t.title}"`, `Open ${esc(t.project)}`, "work")}</div>
+      t.done ? "" : openBtn(t.project, linkOf[t.project] ? "" : `Let's work on this task from TASKS.md: "${t.title}"`, "Open", "work")}</div>
     <ul class="details" hidden>${more.join("")}</ul>`;
   const m = more.length;
   // a click anywhere on the card opens or closes its details (links inside still work as links)
