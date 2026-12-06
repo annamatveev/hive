@@ -1,11 +1,11 @@
 {
-  "name": "command-center",
+  "name": "hive",
   "owner": {
     "name": "annamatveev"
   },
   "plugins": [
     {
-      "name": "command-center",
+      "name": "hive",
       "source": "./",
       "description": "One live local board for every project's TASKS.md, plus the TASKS.md rules for Claude sessions."
     }

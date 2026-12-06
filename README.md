@@ -1,4 +1,6 @@
-# Tasks overview
+# Hive
+
+A calm, live board for all your projects' TASKS.md files, on your own Mac.
 
 One live page with every project's TASKS.md: http://localhost:8765
 
@@ -16,10 +18,10 @@ One live page with every project's TASKS.md: http://localhost:8765
 This repo is also a plugin marketplace. In Claude Code:
 
 ```
-/plugin marketplace add annamatveev/command-center
-/plugin install command-center@command-center
+/plugin marketplace add annamatveev/hive
+/plugin install hive@hive
 ```
 
-You get `/tasks` (opens the board, starting it if needed) and the `tasks-md` skill, which teaches
+You get `/hive` (opens the board, starting it if needed) and the `tasks-md` skill, which teaches
 every session the TASKS.md format, including moving a task to In Progress when you click "Work on it".
 Owners are read as "Anna" and "Claude" for now.

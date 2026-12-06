@@ -1,5 +1,5 @@
 ---
-description: Open the command center board (all projects' TASKS.md) and start it if it isn't running
+description: Open the Hive board (all projects' TASKS.md) and start it if it isn't running
 ---
 
 1. Check whether the board answers: `curl -s -o /dev/null -w "%{http_code}" http://localhost:8765/version`.

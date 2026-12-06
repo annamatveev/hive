@@ -1,9 +1,9 @@
 #!/bin/bash
-# Starts the tasks overview at http://localhost:8765 now and at every login.
+# Starts Hive at http://localhost:8765 now and at every login.
 # Undo: bash uninstall.sh
 set -e
 DIR="$(cd "$(dirname "$0")" && pwd)"
-LABEL="com.$(whoami).tasks-overview"
+LABEL="com.$(whoami).hive"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 PY="$(command -v python3)"
 [ -n "$PY" ] || { echo "python3 not found"; exit 1; }

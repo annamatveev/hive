@@ -1,6 +1,6 @@
 ---
 name: tasks-md
-description: Rules for keeping a project's TASKS.md, the to-do list the command center board reads. Use when reading, adding, moving or finishing tasks in TASKS.md, or when the user sends "Let's work on this task from TASKS.md".
+description: Rules for keeping a project's TASKS.md, the to-do list the Hive board reads. Use when reading, adding, moving or finishing tasks in TASKS.md, or when the user sends "Let's work on this task from TASKS.md".
 ---
 
 # TASKS.md rules

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""All projects' TASKS.md files on one live page, served on this Mac only.
+"""Hive: all projects' TASKS.md files on one live page, served on this Mac only.
 
 Run:    python3 server.py                 # http://localhost:8765 (127.0.0.1 only, read only)
 Static: python3 server.py --build out.html
@@ -441,7 +441,7 @@ def main():
         print(f"wrote {out}")
         return
     port = int(os.environ.get("TASKS_PORT", "8765"))
-    print(f"Tasks overview on http://localhost:{port}", flush=True)
+    print(f"Hive on http://localhost:{port}", flush=True)
     threading.Thread(target=restart_on_edit, daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 
@@ -451,19 +451,19 @@ TEMPLATE = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>All projects</title>
+<title>Hive</title>
 <style>
   /* Clean, neutral work-tool look: crisp borders, one accent, dense but calm. Light and dark. */
   :root {
     --bg:#f7f7f8; --surface:#ffffff; --col:#f1f1f3; --ink:#18181b; --soft:#5f5f6b; --faint:#9a9aa5; --line:#e4e4e8; --line2:#d6d6dc;
-    --accent:#5b5bd6; --accent-soft:#ededfb; --warn:#d33a2c; --warn-soft:#fdeceb; --ok:#1f8a55; --ok-soft:#e7f6ee;
+    --accent:#c27d0e; --accent-soft:#fdf3dc; --honey:#f0b429; --warn:#d33a2c; --warn-soft:#fdeceb; --ok:#1f8a55; --ok-soft:#e7f6ee;
     --amber:#c27c0e; --slate:#7b8494; --anna:#d6336c; --claude:#d97757;
     --shadow: 0 1px 2px rgba(16,16,24,.05); --shadow-up: 0 4px 14px rgba(16,16,24,.10); --r: 8px;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg:#0e0e10; --surface:#18181b; --col:#131316; --ink:#f4f4f5; --soft:#a1a1aa; --faint:#6b6b75; --line:#26262b; --line2:#34343a;
-      --accent:#8b8bf5; --accent-soft:#23233d; --warn:#ff7b6e; --warn-soft:#3a1d1b; --ok:#5fd39a; --ok-soft:#16301f;
+      --accent:#f2b632; --accent-soft:#33270c; --honey:#f2b632; --warn:#ff7b6e; --warn-soft:#3a1d1b; --ok:#5fd39a; --ok-soft:#16301f;
       --amber:#e8b04d; --slate:#9aa3b2; --anna:#f06595; --claude:#e8936f;
       --shadow: 0 1px 2px rgba(0,0,0,.4); --shadow-up: 0 6px 18px rgba(0,0,0,.5);
     }
@@ -476,21 +476,25 @@ TEMPLATE = r"""<!DOCTYPE html>
   header { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px);
     display:flex; align-items:center; gap: 16px; flex-wrap: wrap; padding: 14px 0 12px; border-bottom: 1px solid var(--line); margin: 0 -24px; padding-left: 24px; padding-right: 24px; }
   .brand { display:flex; align-items:center; gap: 10px; margin-right: auto; }
-  .logo { width: 28px; height: 28px; border-radius: 7px; background: var(--ink); color: var(--bg); display:grid; place-items:center; font-weight: 700; font-size: 13px; }
+  .logo { width: 30px; height: 30px; border-radius: 8px; background: var(--honey); color: #3a2604; display:grid; place-items:center; font-size: 17px; line-height: 1; box-shadow: inset 0 -2px 0 rgba(0,0,0,.12); }
+  header h1 { letter-spacing: .01em; }
   header h1 { font-size: 15px; font-weight: 650; margin: 0; letter-spacing: -0.01em; }
   header p { margin: 0; color: var(--faint); font-size: 12px; }
-  .stats { display:flex; gap: 0; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); overflow: hidden; }
-  .stat { padding: 4px 12px; display:flex; align-items: baseline; gap: 6px; white-space: nowrap; }
-  .stat + .stat { border-left: 1px solid var(--line); }
-  .stat b { font-size: 15px; font-weight: 650; }
-  .stat span { color:var(--soft); font-size: 12px; }
-  .stat.warn b { color: var(--warn); }
+  .stats { display:flex; gap: 8px; }
+  .stat { display:flex; align-items:center; gap: 10px; padding: 6px 14px 6px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow); min-width: 112px; }
+  .stat i { width: 28px; height: 28px; border-radius: 8px; display:grid; place-items:center; font-style: normal; font-size: 13px; background: var(--col); color: var(--soft); }
+  .stat b { display:block; font-size: 17px; font-weight: 700; line-height: 1.1; letter-spacing: -0.01em; }
+  .stat span { display:block; color: var(--faint); font-size: 11px; font-weight: 500; }
+  .stat.warn { border-color: color-mix(in srgb, var(--warn) 35%, var(--line)); }
+  .stat.warn i { background: var(--warn-soft); color: var(--warn); } .stat.warn b { color: var(--warn); }
+  .stat.hot i { background: var(--accent-soft); color: var(--accent); }
+  .stat.soon i { background: color-mix(in srgb, var(--slate) 15%, transparent); color: var(--slate); }
   /* quick add */
   .addbox { display:flex; gap: 6px; align-items:center; margin: 16px 0 0; padding: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); }
   .addbox:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
   .addbox input[type=text] { flex: 1; min-width: 160px; border: none; outline: none; background: transparent; padding: 6px 8px; font-size: 14px; }
   .addbox select, .addbox input[type=date] { border: 1px solid var(--line); background: var(--bg); border-radius: 6px; padding: 5px 7px; font-size: 12.5px; color: var(--soft); }
-  .addbox button { border: none; background: var(--accent); color: #fff; border-radius: 6px; padding: 6px 14px; font-weight: 600; cursor: pointer; }
+  .addbox button { border: none; background: var(--honey); color: #2b1d03; border-radius: 6px; padding: 6px 14px; font-weight: 600; cursor: pointer; }
   .addbox button:hover { filter: brightness(1.08); }
   /* toolbar */
   .toolbar { display:flex; flex-wrap: wrap; gap: 10px 16px; align-items:center; justify-content: space-between; margin: 14px 0 0; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
@@ -559,7 +563,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   .open { color: var(--faint); font-size: 11.5px; text-decoration: none; white-space: nowrap; }
   .open:hover { color: var(--accent); }
   .open.work { margin-left: auto; padding: 2px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--soft); font-size: 11.5px; font-weight: 600; }
-  .open.work:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .open.work:hover { background: var(--honey); border-color: var(--honey); color: #2b1d03; }
   .task .open.work { opacity: 0; transition: opacity .12s; }
   .task:hover .open.work, .task:focus-within .open.work { opacity: 1; }
   .details { margin: 8px 0 0; padding: 8px 0 0 16px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--soft); }
@@ -594,7 +598,7 @@ TEMPLATE = r"""<!DOCTYPE html>
 <body>
 <main>
   <header>
-    <div class="brand"><div class="logo">✓</div><div><h1>All projects</h1><p id="sub"></p></div></div>
+    <div class="brand"><div class="logo" aria-hidden="true">⬢</div><div><h1>Hive</h1><p id="sub"></p></div></div>
     <div class="stats" id="stats"></div>
   </header>
   <form class="addbox" id="add" autocomplete="off">
@@ -810,10 +814,11 @@ function render() {
   };
   const dg = Object.fromEntries(dateGroups(active));
   const s = document.getElementById("stats");
-  s.innerHTML = `<div class="stat ${dg["Overdue"].length ? "warn" : ""}"><b>${dg["Overdue"].length}</b><span>overdue</span></div>
-    <div class="stat"><b>${dg["Today"].length}</b><span>today</span></div>
-    <div class="stat"><b>${dg["Next 7 days"].length}</b><span>next 7 days</span></div>
-    <div class="stat"><b>${open.length}</b><span>open in total</span></div>`;
+  const stat = (cls, icon, n, label) => `<div class="stat ${cls}"><i>${icon}</i><div><b>${n}</b><span>${label}</span></div></div>`;
+  s.innerHTML = stat(dg["Overdue"].length ? "warn" : "", "!", dg["Overdue"].length, "Overdue")
+    + stat(dg["Today"].length ? "hot" : "", "●", dg["Today"].length, "Due today")
+    + stat("soon", "→", dg["Next 7 days"].length, "Next 7 days")
+    + stat("", "≡", open.length, "Open tasks");
 
   renderStrip(dg, open);
   const box = document.getElementById("groups"); box.innerHTML = "";
