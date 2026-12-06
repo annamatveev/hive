@@ -1073,7 +1073,21 @@ TEMPLATE = r"""<!DOCTYPE html>
   .meta .proj { flex: 0 1 auto; min-width: 0; }
   .task:hover .open.work, .task:focus-within .open.work { opacity: 1; }
   .preview { overflow-wrap: anywhere; line-height: 1.4; margin-top: 3px; font-size: 12.5px; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .task.expanded .preview { white-space: normal; }
+  .tm { width: min(560px, 94vw); padding: 14px 16px 16px; }
+  .tm-head { display:flex; align-items:center; gap: 2px; font-size: 12.5px; font-weight: 600; color: var(--soft); margin-bottom: 10px; }
+  .tm-sec { color: var(--faint); font-weight: 500; margin-left: 4px; }
+  .tm-x { margin-left: auto; border: 0; background: none; font-size: 22px; line-height: 1; color: var(--faint); cursor: pointer; padding: 0 4px; border-radius: 6px; }
+  .tm-x:hover { color: var(--ink); background: var(--col); }
+  .tm .task { border: 0; box-shadow: none; padding: 0 0 0 14px; margin: 0; background: transparent; cursor: default; }
+  .tm .task::before { top: 2px; bottom: 2px; }
+  .tm .task:hover { background: transparent; }
+  .tm .title { font-size: 17px; font-weight: 650; line-height: 1.3; cursor: text; }
+  .tm .preview { white-space: normal; font-size: 13.5px; margin-top: 8px; color: var(--ink); }
+  .tm .details { font-size: 13px; margin-top: 8px; }
+  .tm .details li + li { margin-top: 5px; }
+  .tm .meta { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+  .tm .open.work, .tm .when.add-date { opacity: 1; }
+  .tm .meta .proj { display: none; }
   .seemore { display: inline-block; margin-top: 2px; font-size: 11.5px; color: var(--accent); cursor: pointer; }
   .seemore:hover { text-decoration: underline; }
   .details { margin: 2px 0 0; padding: 0; list-style: none; font-size: 12.5px; line-height: 1.4; color: var(--soft); overflow-wrap: anywhere; }
@@ -1139,6 +1153,7 @@ TEMPLATE = r"""<!DOCTYPE html>
     <div class="results" id="results"></div>
     <div class="hint">↑ ↓ to choose · Enter to jump to it · Esc to close</div>
   </div></div>
+  <div class="overlay" id="taskmodal" hidden><div class="panel tm" id="tm-body"></div></div>
   <div class="overlay" id="help" hidden><div class="panel">
     <div class="keys">
       <kbd>⌘K</kbd><span>Search all tasks (or <kbd>/</kbd>)</span>
@@ -1258,7 +1273,7 @@ function isQuick(t) {
 function ownersOf(t) { return (t.owner || "").split(/\s*\+\s*/).filter(Boolean); }
 function card(t, opts = {}) {
   const c = el("div", "task");
-  c.tabIndex = 0; c.dataset.i = DATA.tasks.indexOf(t);
+  if (!opts.modal) { c.tabIndex = 0; c.dataset.i = DATA.tasks.indexOf(t); }
   const n = t.due ? diff(t.due) : null;
   if (t.done) c.classList.add("done");
   if (n !== null && n < 0 && !t.done) c.classList.add("over");
@@ -1297,7 +1312,7 @@ function card(t, opts = {}) {
   const restItems = more.filter((li, i) => li !== shownLi || more.indexOf(li) !== i);
   const longer = restItems.length > 0 || previewText.length > 70;
   c.innerHTML = `<div class="title">${esc(t.title)}</div>${
-    previewText ? `<div class="preview">${esc(previewText)}</div>` : ""}<ul class="details" hidden>${restItems.join("")}</ul>${longer ? `<span class="seemore">See more</span>` : ""}
+    previewText ? `<div class="preview">${esc(previewText)}</div>` : ""}<ul class="details"${opts.modal ? "" : " hidden"}>${restItems.join("")}</ul>${longer && !opts.modal ? `<span class="seemore">See more</span>` : ""}
     <div class="meta">${live ? `<span class="live" title="Being worked on now"><i></i>${ownersOf(t).includes("Claude") ? "Claude is on it" : "In progress"}</span>` : ""}${badges(ownersOf(t))}${isQuick(t) ? `<span class="quick" title="Quick: a yes, a pick or a prompt">⚡</span>` : ""}${
       !t.done && !t.due ? `<span class="when add-date" title="Add date" aria-label="Add date"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2" y="3" width="12" height="11" rx="2"/><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3"/></svg></span>` : ""}${
       sched ? `<span class="bell" title="Scheduled for that day">🔔</span>` : ""}${
@@ -1334,13 +1349,12 @@ function card(t, opts = {}) {
   }
   if (t.archived) c.classList.add("archived");
   // a click anywhere on the card opens or closes its details (links inside still work as links)
-  if (m) { c.classList.add("has-more"); c.onclick = e => {
+  // cards with more to show open the whole task in a popup
+  if (m && !opts.modal) { c.classList.add("has-more"); c.onclick = e => {
     if (e.target.closest("a, .editing, .when.editable")) return;
-    const d = c.querySelector(".details"); d.hidden = !d.hidden;
-    c.classList.toggle("expanded", !d.hidden);  // not "open": that name is taken by the Open button style
-    const sm = c.querySelector(".seemore"); if (sm) sm.textContent = d.hidden ? "See more" : "See less";
+    openTaskModal(t);
   }; }
-  if (["status", "date"].includes(state.cols) && !opts.strip && !t.archived) {
+  if (["status", "date"].includes(state.cols) && !opts.strip && !opts.modal && !t.archived) {
     c.draggable = true;
     c.ondragstart = e => { e.dataTransfer.setData("text/plain", String(DATA.tasks.indexOf(t))); c.classList.add("dragging"); };
     c.ondragend = () => c.classList.remove("dragging");
@@ -1501,6 +1515,18 @@ function toast(msg) {
 }
 // A small calendar that opens right under the date you clicked (Hive's own, so it's always in place)
 let calEl = null;
+// The task popup: the full card, with every detail, the checklist and links, editable title and date
+function openTaskModal(t) {
+  const box = document.getElementById("taskmodal"), body = document.getElementById("tm-body");
+  body.innerHTML = "";
+  const head = el("div", "tm-head", `<span class="dot" style="background:${t.colour}"></span>${esc(t.project)} <span class="tm-sec">· ${t.done ? "Done" : esc(t.section)}</span>`);
+  const x = el("button", "tm-x", "×"); x.title = "Close (Esc)"; x.setAttribute("aria-label", "Close"); x.onclick = closeTaskModal;
+  head.appendChild(x);
+  body.appendChild(head);
+  body.appendChild(card(t, { modal: true }));
+  box.hidden = false;
+}
+function closeTaskModal() { document.getElementById("taskmodal").hidden = true; closeCal(); }
 function closeCal() { if (calEl) { calEl.remove(); calEl = null; } }
 function openCal(anchor, value, onPick) {
   closeCal();
@@ -1560,7 +1586,7 @@ async function moveTo(t, to) {
 const searchBox = document.getElementById("search"), q = document.getElementById("q"), results = document.getElementById("results");
 let hits = [], sel = 0;
 function openSearch() { searchBox.hidden = false; q.value = ""; runSearch(); q.focus(); }
-function closeOverlays() { searchBox.hidden = true; document.getElementById("help").hidden = true; }
+function closeOverlays() { searchBox.hidden = true; document.getElementById("help").hidden = true; closeTaskModal(); }
 function startTask() {
   const pk = DATA.next[0];
   return pk ? DATA.tasks.find(x => x.project === pk.project && x.line === pk.line) : null;
@@ -1605,6 +1631,7 @@ q.onkeydown = e => {
   e.stopPropagation();
 };
 searchBox.onclick = e => { if (e.target === searchBox) closeOverlays(); };
+document.getElementById("taskmodal").onclick = e => { if (e.target.id === "taskmodal") closeTaskModal(); };
 document.getElementById("help").onclick = e => { if (e.target.id === "help") closeOverlays(); };
 document.getElementById("kbdhint").onclick = () => { document.getElementById("help").hidden = false; };
 function jumpTo(t) {
