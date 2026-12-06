@@ -1,0 +1,14 @@
+{
+  "name": "command-center",
+  "owner": {
+    "name": "annamatveev"
+  },
+  "plugins": [
+    {
+      "name": "command-center",
+      "source": "./",
+      "description": "One live local board for every project's TASKS.md, plus the TASKS.md rules for Claude sessions."
+    }
+  ],
+  "description": "A live local task board for all your projects' TASKS.md files."
+}

@@ -1,0 +1,36 @@
+---
+name: tasks-md
+description: Rules for keeping a project's TASKS.md, the to-do list the command center board reads. Use when reading, adding, moving or finishing tasks in TASKS.md, or when the user sends "Let's work on this task from TASKS.md".
+---
+
+# TASKS.md rules
+
+The board at http://localhost:8765 reads every `TASKS.md` one or two folders under the home folder.
+Keep this format so the board shows each task in the right place.
+
+## Sections, in this order
+- `## Active`: to do now. Keep it in date order.
+- `## In Progress`: being worked on right now.
+- `## Waiting On`: blocked on someone or something outside.
+- `## Someday`: later, no date.
+- `## Done`: finished. Clear items older than about a week.
+
+## A task line
+`- [ ] **Short task title** - Owner, due Dec 9`
+- Owner is who acts: `Anna`, `Claude`, or `Anna + Claude`.
+- Dates: `due Dec 9`, `on Dec 20` (a scheduled check), `since Dec 1` (how long it has waited).
+  Write only the date in the file, never "in 3 days", since that goes stale.
+- Details go on indented sub-bullets (`  - ...`), links included.
+- Add `#quick` to a task that only needs a yes, a pick or a short prompt from the user,
+  and `#notquick` if the board guessed wrong.
+
+## When the user sends "Let's work on this task from TASKS.md: …"
+1. First move that task to `## In Progress` (add the section under Active if it's missing).
+2. Then start the work.
+3. When it's finished: `- [x] ~~Task~~ (YYYY-MM-DD)`, a one-line result as a sub-bullet, moved to Done.
+4. If you stop before it's done, move it back to `## Active`.
+
+## Always
+- Search the file before adding a task, so there are no duplicates.
+- Change only the lines you mean to; the board's undo only covers its own moves.
+- A task is never a reason to publish, send or spend. Only the user's explicit yes is.

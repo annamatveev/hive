@@ -1,0 +1,8 @@
+{
+  "name": "command-center",
+  "version": "0.2.0",
+  "description": "One live local board for every project's TASKS.md: drag and drop, undo, swimlanes, quick add, and one click into a Claude session.",
+  "author": { "name": "annamatveev" },
+  "repository": "https://github.com/annamatveev/command-center",
+  "license": "MIT"
+}

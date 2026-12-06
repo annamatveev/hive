@@ -253,6 +253,68 @@ def move_task(project, line, raw, to):
     return f"Moved \"{title}\" to {to}"
 
 
+def add_task(project, title, owner, due):
+    """Add '- [ ] **Title** - Owner, due Mon D' at the end of Active in that project's TASKS.md."""
+    title = " ".join(str(title).split())[:300]
+    if not title:
+        raise ValueError("the task needs a title")
+    if owner not in ("Anna", "Claude", "Anna + Claude"):
+        raise ValueError("unknown owner")
+    path = next((p for n, _, p in files() if n == project), None)
+    if path is None or not path.exists():
+        raise ValueError(f"no TASKS.md for {project!r}")
+    rest = owner
+    if due:
+        d = datetime.date.fromisoformat(due)
+        rest += f", due {MONTHS[d.month - 1].title()} {d.day}"
+    line = f"- [ ] **{title}** - {rest}"
+    text = path.read_text(encoding="utf-8")
+    lines = text.split("\n")
+    head = next((i for i, l in enumerate(lines) if l.strip() == "## Active"), None)
+    if head is None:
+        top = next((i for i, l in enumerate(lines) if l.startswith("## ")), len(lines))
+        lines[top:top] = ["## Active", ""]
+        head = top
+    stop = next((i for i in range(head + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    rows = [i for i in range(head + 1, stop) if TASK_RE.match(lines[i].rstrip())]
+    at = head + 1
+    if rows:
+        at = rows[-1] + 1
+        while at < stop and lines[at].startswith("  "):
+            at += 1
+    lines.insert(at, line)
+    new = "\n".join(lines)
+    with UNDO_LOCK:
+        _write(path, new)
+        stack = _undo_stack()[-29:]
+        stack.append({"path": str(path), "before": text, "after": new, "label": f"added \"{title}\""})
+        UNDO_FILE.write_text(json.dumps(stack), encoding="utf-8")
+    return f"Added \"{title}\" to {project}"
+
+
+SEEN_FILE = HERE / ".seen.json"  # first day each task was seen in its column, for the "stale" flag
+
+
+def first_seen(tasks, today):
+    try:
+        seen = json.loads(SEEN_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        seen = {}
+    keep, changed = {}, False
+    for t in tasks:
+        key = f"{t['project']}|{t['section']}|{t['title']}"
+        if key not in seen:
+            changed = True
+        keep[key] = seen.get(key, today.isoformat())
+        t["inSectionSince"] = keep[key]
+    if changed or len(keep) != len(seen):
+        try:
+            SEEN_FILE.write_text(json.dumps(keep), encoding="utf-8")
+        except OSError:
+            pass
+    return tasks
+
+
 def files():
     return [(name, colour, ROOT / folder / "TASKS.md") for name, folder, colour in projects()]
 
@@ -278,6 +340,7 @@ def render():
                 missing.append(f"{name} (couldn't read: {e})")
         else:
             missing.append(name)
+    first_seen(tasks, today)
     shown = {t["project"] for t in tasks}
     data = {
         "built": datetime.datetime.now().strftime("%H:%M"),
@@ -286,7 +349,9 @@ def render():
         "missing": missing,
         "tasks": tasks,
     }
-    return TEMPLATE.replace("/*DATA*/null", json.dumps(data, ensure_ascii=False))
+    # escape <, > and & so text from a TASKS.md can never close the <script> tag
+    safe = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    return TEMPLATE.replace("/*DATA*/null", safe)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -320,13 +385,15 @@ class Handler(BaseHTTPRequestHandler):
         ok_origins = {f"http://localhost:{port}", f"http://127.0.0.1:{port}"}
         if host not in ("localhost", "127.0.0.1") or origin not in ok_origins \
                 or not (self.headers.get("Content-Type") or "").startswith("application/json") \
-                or self.path not in ("/move", "/undo"):
+                or self.path not in ("/move", "/undo", "/add"):
             self.send_error(403)
             return
         try:
             req = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 100_000)) or b"{}")
             if self.path == "/undo":
                 msg = undo_last()
+            elif self.path == "/add":
+                msg = add_task(str(req["project"]), req["title"], str(req["owner"]), str(req.get("due") or ""))
             else:
                 msg = move_task(str(req["project"]), int(req["line"]), str(req["raw"]), str(req["to"]))
             code = 200
@@ -386,117 +453,164 @@ TEMPLATE = r"""<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>All projects</title>
 <style>
-  /* Calm paper board: warm neutrals, one ink colour, status shown by a thin coloured rule. */
+  /* Clean, neutral work-tool look: crisp borders, one accent, dense but calm. Light and dark. */
   :root {
-    --bg:#f3efe8; --surface:#fdfbf8; --col:#ebe5dc; --ink:#221e1a; --soft:#7b7168; --faint:#a39a90; --line:#e2dacd;
-    --warn:#c0392b; --ok:#2e7d4f; --amber:#b7791f; --slate:#7a8290; --anna:#c2185b; --claude:#d97757;
-    --shadow: 0 1px 2px rgba(60,40,20,.06), 0 1px 1px rgba(60,40,20,.04);
-    --shadow-up: 0 6px 18px rgba(60,40,20,.12);
+    --bg:#f7f7f8; --surface:#ffffff; --col:#f1f1f3; --ink:#18181b; --soft:#5f5f6b; --faint:#9a9aa5; --line:#e4e4e8; --line2:#d6d6dc;
+    --accent:#5b5bd6; --accent-soft:#ededfb; --warn:#d33a2c; --warn-soft:#fdeceb; --ok:#1f8a55; --ok-soft:#e7f6ee;
+    --amber:#c27c0e; --slate:#7b8494; --anna:#d6336c; --claude:#d97757;
+    --shadow: 0 1px 2px rgba(16,16,24,.05); --shadow-up: 0 4px 14px rgba(16,16,24,.10); --r: 8px;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg:#171513; --surface:#23201d; --col:#1d1b18; --ink:#f1ebe4; --soft:#a89d92; --faint:#7a7067; --line:#332e29;
-      --warn:#ff8a7a; --ok:#7fd1a0; --amber:#e3b05c; --slate:#9aa3b0; --anna:#f06292; --claude:#e8936f;
-      --shadow: 0 1px 2px rgba(0,0,0,.3); --shadow-up: 0 8px 22px rgba(0,0,0,.45);
+      --bg:#0e0e10; --surface:#18181b; --col:#131316; --ink:#f4f4f5; --soft:#a1a1aa; --faint:#6b6b75; --line:#26262b; --line2:#34343a;
+      --accent:#8b8bf5; --accent-soft:#23233d; --warn:#ff7b6e; --warn-soft:#3a1d1b; --ok:#5fd39a; --ok-soft:#16301f;
+      --amber:#e8b04d; --slate:#9aa3b2; --anna:#f06595; --claude:#e8936f;
+      --shadow: 0 1px 2px rgba(0,0,0,.4); --shadow-up: 0 6px 18px rgba(0,0,0,.5);
     }
   }
   * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--ink); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Rubik, sans-serif; -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
-  main { max-width: 880px; margin: 0 auto; padding: 28px 20px 60px; }
-  body.wide main { max-width: none; padding-left: 28px; padding-right: 28px; }
-  header { display:flex; align-items:flex-end; justify-content:space-between; gap: 20px; flex-wrap: wrap; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
-  header h1 { font: 650 28px/1.1 ui-serif, "New York", Georgia, serif; margin: 0 0 6px; letter-spacing: -0.015em; }
-  header p { margin: 0; color: var(--soft); font-size: 13px; }
-  .stats { display:flex; gap: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 4px; box-shadow: var(--shadow); }
-  .stat { padding: 6px 14px; border-radius: 9px; text-align: left; min-width: 82px; }
-  .stat + .stat { border-left: 1px solid var(--line); border-radius: 0; }
-  .stat b { display:block; font-size: 20px; font-weight: 650; line-height: 1.15; }
-  .stat span { color:var(--soft); font-size: 11.5px; }
+  body { margin:0; background:var(--bg); color:var(--ink); font: 13.5px/1.45 -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", "Segoe UI", Rubik, sans-serif; -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+  button, input, select { font: inherit; color: inherit; }
+  main { max-width: 920px; margin: 0 auto; padding: 0 20px 60px; }
+  body.wide main { max-width: none; padding-left: 24px; padding-right: 24px; }
+  header { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px);
+    display:flex; align-items:center; gap: 16px; flex-wrap: wrap; padding: 14px 0 12px; border-bottom: 1px solid var(--line); margin: 0 -24px; padding-left: 24px; padding-right: 24px; }
+  .brand { display:flex; align-items:center; gap: 10px; margin-right: auto; }
+  .logo { width: 28px; height: 28px; border-radius: 7px; background: var(--ink); color: var(--bg); display:grid; place-items:center; font-weight: 700; font-size: 13px; }
+  header h1 { font-size: 15px; font-weight: 650; margin: 0; letter-spacing: -0.01em; }
+  header p { margin: 0; color: var(--faint); font-size: 12px; }
+  .stats { display:flex; gap: 0; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); overflow: hidden; }
+  .stat { padding: 4px 12px; display:flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+  .stat + .stat { border-left: 1px solid var(--line); }
+  .stat b { font-size: 15px; font-weight: 650; }
+  .stat span { color:var(--soft); font-size: 12px; }
   .stat.warn b { color: var(--warn); }
-  .toolbar { display:flex; flex-wrap: wrap; gap: 10px 18px; align-items:center; margin: 16px 0 4px; }
+  /* quick add */
+  .addbox { display:flex; gap: 6px; align-items:center; margin: 16px 0 0; padding: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); }
+  .addbox:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .addbox input[type=text] { flex: 1; min-width: 160px; border: none; outline: none; background: transparent; padding: 6px 8px; font-size: 14px; }
+  .addbox select, .addbox input[type=date] { border: 1px solid var(--line); background: var(--bg); border-radius: 6px; padding: 5px 7px; font-size: 12.5px; color: var(--soft); }
+  .addbox button { border: none; background: var(--accent); color: #fff; border-radius: 6px; padding: 6px 14px; font-weight: 600; cursor: pointer; }
+  .addbox button:hover { filter: brightness(1.08); }
+  /* toolbar */
+  .toolbar { display:flex; flex-wrap: wrap; gap: 10px 16px; align-items:center; justify-content: space-between; margin: 14px 0 0; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+  .filters { gap: 8px; }
+  #owners .chip { border: none; background: transparent; border-radius: 6px; padding: 4px 10px; color: var(--soft); }
+  #owners .chip[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: var(--shadow); font-weight: 600; }
+  #owners .badge.big { width: 24px; height: 24px; margin: 0 1px; }
+  .chip.toggle { border-radius: 8px; padding: 5px 11px; }
+  .chip.toggle[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); font-weight: 600; }
+  .dd { position: relative; }
+  .dd summary { list-style: none; border-radius: 8px; padding: 5px 11px; }
+  .dd summary::-webkit-details-marker { display: none; }
+  .dd summary .count { color: var(--faint); font-weight: 600; margin-left: 2px; }
+  .dd-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 220px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow-up); padding: 6px; }
+  .dd-item { display:flex; align-items:center; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+  .dd-item:hover { background: var(--col); }
+  .dd-item .dot { margin-right: 0; }
+  .dd-all { width: 100%; margin-top: 4px; border: none; border-top: 1px solid var(--line); background: none; padding: 7px 8px 3px; text-align: left; color: var(--accent); font-size: 12.5px; cursor: pointer; }
   .bar { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
-  #views { gap: 14px; }
-  .seg { display:flex; align-items:center; background: var(--col); padding: 3px; border-radius: 10px; gap: 2px; }
-  .seg-label { font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); padding: 0 8px 0 6px; }
-  #views .chip { border: none; background: transparent; border-radius: 8px; padding: 5px 11px; color: var(--soft); }
+  #views { gap: 10px; }
+  .seg { display:flex; align-items:center; background: var(--col); border: 1px solid var(--line); padding: 2px; border-radius: 8px; gap: 2px; }
+  .seg-label { font-size: 11px; font-weight: 600; color: var(--faint); padding: 0 6px 0 6px; }
+  #views .chip { border: none; background: transparent; border-radius: 6px; padding: 4px 10px; color: var(--soft); }
   #views .chip[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: var(--shadow); font-weight: 600; }
-  .chip { border:1px solid var(--line); background:var(--surface); color:var(--ink); border-radius:999px; padding:4px 11px; font: 13px/1.3 inherit; font-family: inherit; cursor:pointer; user-select:none; transition: background .12s, opacity .12s; }
-  #projects .chip[aria-pressed="false"] { opacity: .5; background: transparent; }
-  #owners .chip[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
-  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; vertical-align: 1px; }
-  .badge { display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px; border-radius:50%; font-size:10.5px; font-weight:700; color:#fff; flex: none; box-shadow: 0 0 0 2px var(--surface); }
-  .badge + .badge { margin-left: -9px; }
+  .chip { border:1px solid var(--line); background:var(--surface); color:var(--ink); border-radius:999px; padding:4px 10px; font-size:12.5px; cursor:pointer; user-select:none; transition: background .12s, opacity .12s, border-color .12s; }
+  .chip:hover { border-color: var(--line2); }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; vertical-align: 0; }
+  .badge { display:inline-flex; align-items:center; justify-content:center; width:18px; height:18px; border-radius:50%; font-size:10px; font-weight:700; color:#fff; flex: none; box-shadow: 0 0 0 2px var(--surface); }
+  .badge + .badge { margin-left: -8px; }
   .badge.b-anna { background: var(--anna); } .badge.b-claude { background: var(--claude); }
-  .badge.big { width:28px; height:28px; font-size:12.5px; cursor:pointer; font-family: inherit; border: none; opacity:.4; margin-left: 0; box-shadow: none; transition: opacity .12s, transform .12s; }
-  .badge.big:hover { opacity: .75; }
-  .badge.big[aria-pressed="true"] { opacity:1; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ink); }
-  section { margin-top: 24px; }
-  h2 { font-size: 11.5px; font-weight: 650; text-transform: uppercase; letter-spacing: .08em; color: var(--soft); margin: 0 0 10px; display:flex; align-items:center; gap: 6px; }
-  h2 small { font-weight: 500; letter-spacing: 0; color: var(--faint); background: var(--surface); border-radius: 999px; padding: 0 7px; font-size: 11px; }
+  .badge.big { width:26px; height:26px; font-size:12px; cursor:pointer; border: none; opacity:.35; margin-left: 0; box-shadow: none; transition: opacity .12s; }
+  .badge.big:hover { opacity: .7; }
+  .badge.big[aria-pressed="true"] { opacity:1; box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--ink); }
+  /* today strip */
+  .strip { margin-top: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 10px 12px 4px; box-shadow: var(--shadow); }
+  .strip h3 { margin: 0 0 8px; font-size: 12px; font-weight: 650; display:flex; gap: 8px; align-items:center; }
+  .strip h3 .pill { font-weight: 600; font-size: 11px; border-radius: 999px; padding: 1px 8px; }
+  .pill.warn { background: var(--warn-soft); color: var(--warn); } .pill.ok { background: var(--ok-soft); color: var(--ok); } .pill.acc { background: var(--accent-soft); color: var(--accent); }
+  .strip-row { display:flex; gap: 8px; overflow-x: auto; padding-bottom: 8px; }
+  .strip-row .task { flex: 0 0 270px; margin: 0; }
+  .strip-empty { color: var(--faint); font-size: 12.5px; padding: 0 0 8px; }
+  section { margin-top: 22px; }
+  h2 { font-size: 12px; font-weight: 650; color: var(--soft); margin: 0 0 10px; display:flex; align-items:center; gap: 6px; }
+  h2 small { font-weight: 600; color: var(--faint); background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; font-size: 10.5px; line-height: 16px; }
   h2.foldable { cursor: pointer; user-select: none; }
   h2.foldable:hover { color: var(--ink); }
-  .sub { font-size: 11px; font-weight: 600; letter-spacing: .04em; color: var(--faint); margin: 14px 2px 6px; display:flex; gap:6px; align-items:center; }
+  .sub { font-size: 11px; font-weight: 600; color: var(--faint); margin: 12px 2px 6px; display:flex; gap:6px; align-items:center; }
   .sub::after { content: ""; flex: 1; height: 1px; background: var(--line); }
   .sub:first-of-type { margin-top: 2px; }
   .sub.warn { color: var(--warn); }
-  .task { position: relative; background:var(--surface); border-radius:10px; padding:9px 11px 8px 14px; margin-bottom:7px; box-shadow: var(--shadow); border: 1px solid var(--line); transition: box-shadow .15s, transform .15s; }
-  .task::before { content:""; position:absolute; left:5px; top:9px; bottom:9px; width:3px; border-radius:3px; background: var(--c); }
-  .task:hover { box-shadow: var(--shadow-up); }
+  /* cards */
+  .task { position: relative; background:var(--surface); border-radius: var(--r); padding: 9px 11px 8px 13px; margin-bottom: 6px; box-shadow: var(--shadow); border: 1px solid var(--line); transition: box-shadow .15s, border-color .15s; }
+  .task::before { content:""; position:absolute; left:0; top:8px; bottom:8px; width:3px; border-radius: 0 3px 3px 0; background: var(--c); }
+  .task:hover { box-shadow: var(--shadow-up); border-color: var(--line2); }
   .task.has-more { cursor: pointer; }
-  .title { font-weight: 600; font-size: 13.5px; line-height: 1.35; }
-  .done .title { text-decoration: line-through; text-decoration-color: var(--faint); color: var(--soft); font-weight: 500; }
-  .meta { display:flex; gap:7px; align-items:center; margin-top: 6px; font-size: 12px; color: var(--soft); min-height: 20px; }
-  .meta .when { white-space: nowrap; }
-  .meta .proj { color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .over .when { color: var(--warn); font-weight: 600; }
-  .today .when { color: var(--ok); font-weight: 600; }
-  .details { margin: 7px 0 0; padding: 7px 0 0 16px; border-top: 1px dashed var(--line); font-size: 12.5px; color: var(--soft); }
-  .details a { color: var(--soft); word-break: break-all; }
-  .empty { color: var(--faint); font-size: 12.5px; padding: 14px 4px; text-align: center; border: 1px dashed var(--line); border-radius: 10px; }
-  footer { margin-top: 30px; color: var(--faint); font-size: 12px; }
-  .cols { display:flex; gap:14px; align-items:flex-start; overflow-x:auto; padding: 2px 2px 10px; }
-  .cols section { flex: 0 0 300px; margin-top: 14px; background: var(--col); border-radius: 14px; padding: 12px 10px 6px; min-height: 140px; border-top: 3px solid var(--st, var(--line)); }
-  .cols section.folded { flex: 0 0 46px; padding: 12px 0; display:flex; justify-content:center; min-height: 260px; }
-  .cols section.folded h2 { writing-mode: vertical-rl; margin: 0; }
-  .st-active { --st: var(--ink); } .st-progress { --st: var(--claude); } .st-waiting { --st: var(--amber); } .st-someday { --st: var(--slate); } .st-done { --st: var(--ok); }
-  .lanes { display:grid; gap:8px; margin-top: 18px; overflow-x: auto; align-items: stretch; }
-  .lane-head { border-top: 3px solid var(--st, var(--line)); padding-top: 8px; }
-  .lane-head h2 { margin: 0; }
-  .lane-head.folded h2 { writing-mode: vertical-rl; }
-  .lane-name { font-weight: 650; font-size: 13.5px; padding: 10px 4px; display:flex; align-items:flex-start; }
-  .lane-name .dot { margin-top: 5px; }
-  .lane-cell { background: var(--col); border-radius: 12px; padding: 8px 8px 2px; min-height: 64px; }
-  .lane-cell .empty { border: none; padding: 8px; }
-  .lane-cell.folded { display:flex; align-items:flex-start; justify-content:center; color: var(--faint); font-size: 12px; cursor: pointer; padding-top: 12px; }
-  .task[draggable="true"] { cursor: grab; }
-  .task.dragging { opacity: .35; transform: rotate(1deg); }
-  .drop { outline: 2px dashed var(--soft); outline-offset: -3px; background: color-mix(in srgb, var(--col) 70%, var(--surface)); }
+  .title { font-weight: 550; font-size: 13.5px; line-height: 1.35; }
+  .done .title { text-decoration: line-through; text-decoration-color: var(--faint); color: var(--faint); }
+  .meta { display:flex; gap:6px; align-items:center; margin-top: 7px; font-size: 11.5px; color: var(--soft); min-height: 22px; flex-wrap: wrap; }
+  .meta .when { white-space: nowrap; border-radius: 5px; padding: 1px 6px; background: var(--col); }
+  .over .when { color: var(--warn); background: var(--warn-soft); font-weight: 600; }
+  .today .when { color: var(--ok); background: var(--ok-soft); font-weight: 600; }
+  .meta .proj { color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 120px; }
+  .flag { font-size: 10.5px; font-weight: 600; border-radius: 5px; padding: 1px 6px; white-space: nowrap; }
+  .flag.stale { color: var(--amber); background: color-mix(in srgb, var(--amber) 14%, transparent); }
+  .quick, .bell { font-size: 11.5px; }
   .open { color: var(--faint); font-size: 11.5px; text-decoration: none; white-space: nowrap; }
-  .open:hover { color: var(--claude); }
-  .quick { font-size: 12px; }
-  .open.work { margin-left: auto; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg);
-    color: var(--soft); font-size: 12px; font-weight: 600; }
-  .open.work:hover { background: var(--claude); border-color: var(--claude); color: #fff; }
+  .open:hover { color: var(--accent); }
+  .open.work { margin-left: auto; padding: 2px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--soft); font-size: 11.5px; font-weight: 600; }
+  .open.work:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .details { margin: 8px 0 0; padding: 8px 0 0 16px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--soft); }
+  .details a { color: var(--accent); word-break: break-all; }
+  .empty { color: var(--faint); font-size: 12px; padding: 12px 4px; text-align: center; }
+  footer { margin-top: 30px; color: var(--faint); font-size: 12px; }
+  /* columns */
+  .cols { display:flex; gap:12px; align-items:flex-start; overflow-x:auto; padding: 2px 2px 10px; }
+  .cols section { flex: 0 0 300px; margin-top: 16px; background: var(--col); border: 1px solid var(--line); border-radius: 12px; padding: 10px 8px 4px; min-height: 140px; }
+  .cols section h2::before, .lane-head h2::before { content:""; width: 8px; height: 8px; border-radius: 50%; background: var(--st, var(--faint)); }
+  .cols section.folded { flex: 0 0 44px; padding: 10px 0; display:flex; justify-content:center; min-height: 240px; }
+  .cols section.folded h2 { writing-mode: vertical-rl; margin: 0; }
+  .lane-head.folded h2 { font-size: 0; gap: 4px; justify-content: center; }  /* folded: just the dot and the count */
+  .st-active { --st: var(--accent); } .st-progress { --st: var(--claude); } .st-waiting { --st: var(--amber); } .st-someday { --st: var(--slate); } .st-done { --st: var(--ok); }
+  .lanes { display:grid; gap:8px; margin-top: 16px; overflow-x: auto; align-items: stretch; }
+  .lane-head { padding: 4px 2px 2px; }
+  .lane-head h2 { margin: 0; }
+  .lane-name { font-weight: 600; font-size: 13px; padding: 10px 4px; display:flex; align-items:flex-start; border-top: 1px solid var(--line); }
+  .lane-name .dot { margin-top: 4px; }
+  .lane-cell { background: var(--col); border: 1px solid var(--line); border-radius: 10px; padding: 6px 6px 0; min-height: 56px; }
+  .lane-cell .empty { padding: 10px 4px; }
+  .lane-cell.folded { display:flex; align-items:flex-start; justify-content:center; color: var(--faint); font-size: 12px; cursor: pointer; padding-top: 10px; }
   .lane-name .open { font-weight: 500; display: inline-block; margin-top: 4px; }
-  .col-open { margin: -4px 0 10px; }
-  #toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 9px 16px; border-radius: 10px; font-size: 13px; display: none; box-shadow: var(--shadow-up); }
-  @media (max-width: 700px) { header { align-items: flex-start; } .stats { width: 100%; } .stat { flex: 1; min-width: 0; } }
+  .col-open { margin: -4px 0 10px 4px; }
+  .task[draggable="true"] { cursor: grab; }
+  .task.dragging { opacity: .35; }
+  .drop { outline: 2px dashed var(--accent); outline-offset: -3px; background: var(--accent-soft); }
+  #toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 9px 16px; border-radius: 8px; font-size: 13px; display: none; box-shadow: var(--shadow-up); z-index: 10; }
+  @media (max-width: 760px) { .addbox { flex-wrap: wrap; } .stats { width: 100%; } .stat { flex: 1; } }
 </style>
 </head>
 <body>
 <main>
   <header>
-    <div>
-      <h1>All projects</h1>
-      <p id="sub"></p>
-    </div>
+    <div class="brand"><div class="logo">✓</div><div><h1>All projects</h1><p id="sub"></p></div></div>
     <div class="stats" id="stats"></div>
   </header>
+  <form class="addbox" id="add" autocomplete="off">
+    <input type="text" name="title" placeholder="Add a task… (press Enter)" aria-label="New task">
+    <select name="project" aria-label="Project"></select>
+    <select name="owner" aria-label="Who"><option>Anna</option><option>Claude</option><option>Anna + Claude</option></select>
+    <input type="date" name="due" aria-label="Due date (optional)">
+    <button type="submit">Add</button>
+  </form>
   <div class="toolbar">
     <div class="bar" id="views"></div>
-    <div class="bar" id="owners"></div>
-    <div class="bar" id="projects"></div>
+    <div class="bar filters">
+      <div class="seg" id="owners"></div>
+      <div id="quickbtn"></div>
+      <details class="dd" id="projdd"><summary class="chip" id="projsum">Projects</summary><div class="dd-menu" id="projects"></div></details>
+    </div>
   </div>
+  <div id="strip"></div>
   <div id="groups"></div>
   <footer id="foot"></footer>
   <div id="toast"></div>
@@ -566,10 +680,10 @@ function renderBars() {
   };
   group("Columns", COLS, "cols", "cols3");
   if (lanesOn() || ["status", "date"].includes(state.cols)) group("Swimlanes", LANES, "lanes", "lanes3");
-  // owner filter as round badges; click the active one again to show everyone
+  // filters: who (Everyone / A / C), quick ones, and a Projects dropdown
   const o = document.getElementById("owners"); o.innerHTML = "";
-  const all = chip("Everyone", state.owner === "All", () => { state.owner = "All"; render(); });
-  o.appendChild(all);
+  o.appendChild(el("span", "seg-label", "Who"));
+  o.appendChild(chip("Everyone", state.owner === "All", () => { state.owner = "All"; render(); }));
   Object.keys(OWNERS).forEach(name => {
     const b = el("button", `badge big b-${name.toLowerCase()}`, OWNERS[name]);
     b.title = `Only ${name}'s tasks`; b.setAttribute("aria-label", b.title);
@@ -577,11 +691,19 @@ function renderBars() {
     b.onclick = () => { state.owner = state.owner === name ? "All" : name; render(); };
     o.appendChild(b);
   });
-  o.appendChild(chip("⚡ Quick ones", state.quick, () => { state.quick = !state.quick; render(); }));
+  const q = document.getElementById("quickbtn"); q.innerHTML = "";
+  const qb = chip("⚡ Quick only", state.quick, () => { state.quick = !state.quick; render(); }); qb.classList.add("toggle"); q.appendChild(qb);
   const p = document.getElementById("projects"); p.innerHTML = "";
-  DATA.projects.forEach(pr => p.appendChild(chip(pr.name, state.projects.has(pr.name), () => {
-    state.projects.has(pr.name) ? state.projects.delete(pr.name) : state.projects.add(pr.name); render();
-  }, pr.colour)));
+  DATA.projects.forEach(pr => {
+    const row = el("label", "dd-item", `<input type="checkbox" ${state.projects.has(pr.name) ? "checked" : ""}><span class="dot" style="background:${pr.colour}"></span>${esc(pr.name)}`);
+    row.querySelector("input").onchange = e => { e.target.checked ? state.projects.add(pr.name) : state.projects.delete(pr.name); render(); document.getElementById("projdd").open = true; };
+    p.appendChild(row);
+  });
+  const all = el("button", "dd-all", state.projects.size === DATA.projects.length ? "Hide all" : "Show all");
+  all.onclick = () => { state.projects = state.projects.size === DATA.projects.length ? new Set() : new Set(DATA.projects.map(x => x.name)); render(); document.getElementById("projdd").open = true; };
+  p.appendChild(all);
+  const n = state.projects.size, total = DATA.projects.length;
+  document.getElementById("projsum").innerHTML = `Projects <span class="count">${n === total ? "All" : `${n} of ${total}`}</span> ▾`;
 }
 
 // "Quick" = a few minutes of Anna's time: a yes/no, a pick, an approval or pasting a prompt.
@@ -610,9 +732,13 @@ function card(t, opts = {}) {
   if (extra && !t.done) more.push(`<li>${esc(extra)}</li>`);
   if (t.since) more.push(`<li>Since ${fmt(parse(t.since))} (${-diff(t.since)} days)</li>`);
   t.notes.forEach(x => more.push(`<li>${esc(x)}</li>`));
-  t.links.forEach(u => more.push(`<li><a href="${u}" target="_blank" rel="noopener">${u.includes("notion") ? "old Notion page" : esc(u)}</a></li>`));
+  t.links.forEach(u => /^https?:\/\//.test(u) && more.push(`<li><a href="${esc(u)}" target="_blank" rel="noopener">${u.includes("notion") ? "old Notion page" : esc(u)}</a></li>`));
+  const stuck = staleDays(t);
+  const sched = !t.done && t.due && /\bon\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/i.test(t.rest);
   c.innerHTML = `<div class="title">${esc(t.title)}</div>
-    <div class="meta">${badges(ownersOf(t))}${isQuick(t) ? `<span class="quick" title="Quick: a yes, a pick or a prompt">⚡</span>` : ""}${when ? `<span class="when">${when}</span>` : ""}${
+    <div class="meta">${badges(ownersOf(t))}${isQuick(t) ? `<span class="quick" title="Quick: a yes, a pick or a prompt">⚡</span>` : ""}${
+      sched ? `<span class="bell" title="Scheduled for that day">🔔</span>` : ""}${
+      stuck ? `<span class="flag stale" title="In ${esc(t.section)} for ${stuck} days">${stuck}d in ${t.section === "In Progress" ? "progress" : "waiting"}</span>` : ""}${when ? `<span class="when">${when}</span>` : ""}${
       opts.noProject ? "" : `<span class="proj">${esc(t.project)}</span>`}${
       t.done ? "" : openBtn(t.project, `Let's work on this task from TASKS.md: "${t.title}"`, "Work on it", "work")}</div>
     <ul class="details" hidden>${more.join("")}</ul>`;
@@ -622,12 +748,19 @@ function card(t, opts = {}) {
     if (e.target.closest("a")) return;
     const d = c.querySelector(".details"); d.hidden = !d.hidden;
   }; }
-  if (["status", "date"].includes(state.cols)) {
+  if (["status", "date"].includes(state.cols) && !opts.strip) {
     c.draggable = true;
     c.ondragstart = e => { e.dataTransfer.setData("text/plain", String(DATA.tasks.indexOf(t))); c.classList.add("dragging"); };
     c.ondragend = () => c.classList.remove("dragging");
   }
   return c;
+}
+// Stale: sitting in In Progress or Waiting On for more than 5 days (from "since <date>" or when the board first saw it there)
+function staleDays(t) {
+  if (t.done || !["In Progress", "Waiting On"].includes(t.section)) return 0;
+  const from = t.since || t.inSectionSince;
+  const d = from ? -diff(from) : 0;
+  return d > 5 ? d : 0;
 }
 function dropTarget(box, section) {
   box.ondragover = e => { e.preventDefault(); box.classList.add("drop"); };
@@ -682,6 +815,7 @@ function render() {
     <div class="stat"><b>${dg["Next 7 days"].length}</b><span>next 7 days</span></div>
     <div class="stat"><b>${open.length}</b><span>open in total</span></div>`;
 
+  renderStrip(dg, open);
   const box = document.getElementById("groups"); box.innerHTML = "";
   document.body.classList.toggle("wide", state.cols !== "list");
 
@@ -736,6 +870,20 @@ function render() {
     box.appendChild(sec);
   });
 }
+// One row above the board: overdue, due today, and the quick ones, across all projects
+function renderStrip(dg, open) {
+  const box = document.getElementById("strip"); box.innerHTML = "";
+  const urgent = [...dg["Overdue"], ...dg["Today"]];
+  const quick = open.filter(t => isQuick(t) && !urgent.includes(t)).sort(byDue);
+  const s = el("div", "strip");
+  s.appendChild(el("h3", "", `Today${dg["Overdue"].length ? ` <span class="pill warn">${dg["Overdue"].length} overdue</span>` : ""}${
+    dg["Today"].length ? ` <span class="pill ok">${dg["Today"].length} due today</span>` : ""}${quick.length ? ` <span class="pill acc">⚡ ${quick.length} quick</span>` : ""}`));
+  const row = el("div", "strip-row");
+  [...urgent, ...quick].forEach(t => row.appendChild(card(t, { strip: true })));
+  if (!urgent.length && !quick.length) s.appendChild(el("div", "strip-empty", "Nothing due today and no quick ones. Nice."));
+  else s.appendChild(row);
+  box.appendChild(s);
+}
 function lanesOn() { return state.lanes === "project" && ["status", "date"].includes(state.cols); }
 
 function toast(msg) {
@@ -756,6 +904,10 @@ async function moveTo(t, to) {
 // Cmd+Z / Ctrl+Z undoes the last move, in the TASKS.md file itself
 const UNDO_KEY = /Mac/.test(navigator.platform) ? "⌘Z" : "Ctrl+Z";
 document.addEventListener("click", e => {
+  const dd = document.getElementById("projdd");
+  if (dd.open && !dd.contains(e.target)) dd.open = false;
+}, true);
+document.addEventListener("click", e => {
   const a = e.target.closest("a[data-copy]");
   if (!a) return;
   e.stopPropagation();
@@ -763,7 +915,7 @@ document.addEventListener("click", e => {
 }, true);
 document.addEventListener("keydown", async e => {
   if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.key.toLowerCase() !== "z") return;
-  if (e.target.closest("input, textarea, [contenteditable]")) return;
+  if (e.target.closest("input, textarea, select, [contenteditable]")) return;
   e.preventDefault();
   try {
     const r = await fetch("/undo", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
@@ -773,8 +925,24 @@ document.addEventListener("keydown", async e => {
 });
 if (sessionStorage.getItem("toast")) { setTimeout(() => toast(sessionStorage.getItem("toast")), 50); sessionStorage.removeItem("toast"); }
 
+// Quick add: writes "- [ ] **Title** - Owner, due Mon D" into that project's Active section
+const addForm = document.getElementById("add");
+DATA.projects.forEach(p => addForm.project.add(new Option(p.name, p.name)));
+addForm.project.value = localStorage.getItem("addProject") || (DATA.projects[0] || {}).name || "";
+addForm.onsubmit = async e => {
+  e.preventDefault();
+  const f = addForm, title = f.title.value.trim();
+  if (!title) { f.title.focus(); return; }
+  localStorage.setItem("addProject", f.project.value);
+  try {
+    const r = await fetch("/add", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ project: f.project.value, title, owner: f.owner.value, due: f.due.value }) });
+    const msg = await r.text();
+    if (r.ok) { sessionStorage.setItem("toast", `${msg}. Press ${UNDO_KEY} to undo.`); location.reload(); } else toast(msg);
+  } catch (err) { toast("Couldn't reach the server."); }
+};
 document.getElementById("sub").textContent =
-  `${today.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })} · live from TASKS.md · updated ${DATA.built} · drag a card to move it`;
+  `${today.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })} · live from TASKS.md · drag cards to move them, ${UNDO_KEY} to undo`;
 document.getElementById("foot").textContent = DATA.missing.length ? `No TASKS.md yet: ${DATA.missing.join(", ")}.` : "";
 render();
 setInterval(async () => {

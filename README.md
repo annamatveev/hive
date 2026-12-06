@@ -10,3 +10,16 @@ One live page with every project's TASKS.md: http://localhost:8765
 - "Open in Claude" / "Work on it" opens a new Claude Code session in that project's folder (Claude desktop app).
 - `bash install.sh` starts it now and at every login. `bash uninstall.sh` stops it.
 - Without installing: `python3 server.py`, or a one-off file: `python3 server.py --build out.html`.
+
+## As a Claude Code plugin
+
+This repo is also a plugin marketplace. In Claude Code:
+
+```
+/plugin marketplace add annamatveev/command-center
+/plugin install command-center@command-center
+```
+
+You get `/tasks` (opens the board, starting it if needed) and the `tasks-md` skill, which teaches
+every session the TASKS.md format, including moving a task to In Progress when you click "Work on it".
+Owners are read as "Anna" and "Claude" for now.
