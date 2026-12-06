@@ -1220,7 +1220,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   .acts { margin-left: auto; display: inline-flex; gap: 6px; opacity: 0; transition: opacity .12s; flex: none; }
   .task:hover .acts, .task:focus-within .acts { opacity: 1; }
   .meta .act { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; width: 92px; margin: 0;
-    padding: 0 10px; border-radius: 7px; border: 1px solid var(--line); background: var(--surface); color: var(--soft);
+    padding: 0 10px; border-radius: 7px; border: 1px solid var(--line2); background: var(--col); color: var(--ink);
     font-family: inherit; font-size: 12px; font-weight: 600; line-height: 1; text-decoration: none; cursor: pointer; white-space: nowrap; }
   .meta .act svg { width: 13px; height: 13px; flex: none; }
   .meta .act:hover { color: var(--ink); border-color: var(--line2); background: var(--col); }
