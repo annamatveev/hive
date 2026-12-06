@@ -23,6 +23,8 @@ Keep this format so the board shows each task in the right place.
 - Dates: `due Dec 9`, `on Dec 20` (a scheduled check), `since Dec 1` (how long it has waited).
   Write only the date in the file, never "in 3 days", since that goes stale.
 - Details go on indented sub-bullets (`  - ...`), links included.
+- When you add a task, add `  - Added by Claude, YYYY-MM-DD` as its first sub-bullet (the board shows
+  "Created by Claude"). Tasks the user adds from the board get `Added by <their name>`.
 - Steps: put a checklist under a task as sub-items, `  - [ ] Step` (two spaces, then the dash).
   The board shows the progress (☑ 2/3). Tick each step (`  - [x]`) as you finish it, and only move
   the task to Done when every step is ticked.

@@ -241,6 +241,7 @@ def parse_owner(rest):
     return " + ".join(names)
 
 
+ADDED_RE = re.compile(r"^\s*-\s*added(?: by)?:?\s*([A-Za-z][\w-]*)\s*,?\s*(\d{4}-\d{2}-\d{2})?\s*$", re.I)  # "  - Added by Claude, 2026-12-07"
 BLOCKED_RE = re.compile(r"\bblocked by:?\s*\"?(.+?)\"?\s*(?:[;)]|$)", re.I)
 
 
@@ -290,6 +291,7 @@ def parse_file(name, colour, path, today):
                 "project": name, "colour": colour, "section": section, "done": done, "line": i, "raw": raw,
                 "title": title.strip(), "rest": rest.strip(), "owner": parse_owner(rest),
                 "due": due, "end": end, "since": since, "notes": [], "links": [], "checks": [], "sub": [],
+                "createdBy": "", "createdOn": None,
                 "blockedBy": _blocked_by(rest),
                 "doneOn": (re.search(r"\d{4}-\d{2}-\d{2}", body) or [None])[0] if done else None,
             }
@@ -298,6 +300,10 @@ def parse_file(name, colour, path, today):
         if current and line.startswith("  "):
             current["sub"].append(raw)
         if current and line.startswith("  - "):
+            a = ADDED_RE.match(line)  # who created the task, shown in its details
+            if a:
+                current["createdBy"], current["createdOn"] = a.group(1).capitalize(), a.group(2)
+                continue
             c = re.match(r"^  - \[( |x|X)\] (.*)$", line)  # a checklist item under the task
             if c:
                 current["checks"].append({"done": c.group(1) != " ", "text": c.group(2).strip()})
@@ -445,6 +451,7 @@ def update_task(project, line, raw, d):
             sub.append("  " + ln.rstrip())
         else:
             sub.append("  - " + re.sub(r"^[-*]\s+", "", ln.strip()))
+    sub += [l for l in lines[line + 1:end] if ADDED_RE.match(l)][:1]  # keep "Added by …" as it was
     for c in d.get("checks", []) or []:
         txt = " ".join(str(c.get("text", "")).split())
         if txt:
@@ -588,7 +595,7 @@ def add_task(project, title, owner, due):
         at = rows[-1] + 1
         while at < stop and lines[at].startswith("  "):
             at += 1
-    lines.insert(at, line)
+    lines[at:at] = [line, f"  - Added by {OWNERS[0]}, {datetime.date.today().isoformat()}"]
     new = "\n".join(lines)
     with UNDO_LOCK:
         _write(path, new)
@@ -1212,7 +1219,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   .meta { flex-wrap: wrap !important; row-gap: 6px; }
   .acts { margin-left: auto; display: inline-flex; gap: 6px; opacity: 0; transition: opacity .12s; flex: none; }
   .task:hover .acts, .task:focus-within .acts { opacity: 1; }
-  .meta .act { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; min-width: 76px; margin: 0;
+  .meta .act { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; width: 92px; margin: 0;
     padding: 0 10px; border-radius: 7px; border: 1px solid var(--line); background: var(--surface); color: var(--soft);
     font-family: inherit; font-size: 12px; font-weight: 600; line-height: 1; text-decoration: none; cursor: pointer; white-space: nowrap; }
   .meta .act svg { width: 13px; height: 13px; flex: none; }
@@ -1284,7 +1291,8 @@ TEMPLATE = r"""<!DOCTYPE html>
   @media (max-width: 560px) { .tm-grid { grid-template-columns: 1fr 1fr; } }
   .tm-head { display:flex; align-items:center; gap: 2px; font-size: 12.5px; font-weight: 600; color: var(--soft); margin-bottom: 10px; }
   .tm-sec { color: var(--faint); font-weight: 500; margin-left: 4px; }
-  .tm-x { margin-left: auto; border: 0; background: none; font-size: 22px; line-height: 1; color: var(--faint); cursor: pointer; padding: 0 4px; border-radius: 6px; }
+  .tm-made { margin-left: auto; font-weight: 500; color: var(--faint); font-size: 12px; }
+  .tm-x { margin-left: 8px; border: 0; background: none; font-size: 22px; line-height: 1; color: var(--faint); cursor: pointer; padding: 0 4px; border-radius: 6px; }
   .tm-x:hover { color: var(--ink); background: var(--col); }
   .tm .task { border: 0; box-shadow: none; padding: 0 0 0 14px; margin: 0; background: transparent; cursor: default; }
   .tm .task::before { top: 2px; bottom: 2px; }
@@ -1458,7 +1466,7 @@ function mdBlock(src) {
 function noteLines(t) {
   const out = [];
   t.sub.forEach(l => {
-    if (/^  - \[( |x|X)\] /.test(l) || /^\s*-?\s*blocked by:/i.test(l.trim())) return;
+    if (/^  - \[( |x|X)\] /.test(l) || /^\s*-?\s*blocked by:/i.test(l.trim()) || /^\s*-\s*added(?: by)?:?\s*[A-Za-z][\w-]*\s*,?\s*(\d{4}-\d{2}-\d{2})?\s*$/i.test(l)) return;
     if (l.startsWith("  - ")) out.push(l.slice(4).trim());
     else if (out.length) out[out.length - 1] += " " + l.trim();
   });
@@ -1525,7 +1533,6 @@ function card(t, opts = {}) {
   if (n !== null && n < 0 && !t.done) c.classList.add("over");
   if (n === 0 && !t.done) c.classList.add("today");
   c.style.setProperty("--c", t.colour);
-  c.title = t.project;
   let when = "";
   if (t.done && t.doneOn) when = `done ${fmt(parse(t.doneOn))}`;
   else if (t.due) when = `${fmt(parse(t.due))}${t.end ? "–" + fmt(parse(t.end)) : ""} · ${rel(n)}`;
@@ -1765,13 +1772,15 @@ let calEl = null;
 function openTaskModal(t) {
   const box = document.getElementById("taskmodal"), body = document.getElementById("tm-body");
   body.innerHTML = "";
-  const head = el("div", "tm-head", `<span class="dot" style="background:${t.colour}"></span>${esc(t.project)} <span class="tm-sec">· ${t.done ? "Done" : esc(t.section)}</span>`);
+  const made = t.createdBy ? `<span class="tm-made">Created by ${t.createdBy === "Claude" ? "Claude" : esc(t.createdBy)}${t.createdOn ? ` · ${fmt(parse(t.createdOn))}` : ""}</span>`
+    : `<span class="tm-made">Creator unknown</span>`;
+  const head = el("div", "tm-head", `<span class="dot" style="background:${t.colour}"></span>${esc(t.project)} <span class="tm-sec">· ${t.done ? "Done" : esc(t.section)}</span>${made}`);
   const x = el("button", "tm-x", "×"); x.title = "Close (Esc)"; x.setAttribute("aria-label", "Close"); x.onclick = closeTaskModal;
   head.appendChild(x); body.appendChild(head);
   if (t.done || t.archived) { body.appendChild(card(t, { modal: true })); box.hidden = false; return; }  // finished: read only
 
   // every field of the task, saved together (⌘↵ or Save), one ⌘Z undoes it
-  const notes = t.sub.filter(l => !/^  - \[( |x|X)\] /.test(l) && !/^\s*-?\s*blocked by:/i.test(l.trim()))
+  const notes = t.sub.filter(l => !/^  - \[( |x|X)\] /.test(l) && !/^\s*-?\s*blocked by:/i.test(l.trim()) && !/^\s*-\s*added(?: by)?:?\s*[A-Za-z][\w-]*\s*,?\s*(\d{4}-\d{2}-\d{2})?\s*$/i.test(l))
     .map(l => l.startsWith("  - ") ? l.slice(4) : l.slice(2)).join("\n");
   const f = { due: t.due || "", checks: t.checks.map(c => ({ ...c })) };
   const opt = (list, cur) => list.map(v => `<option${v === cur ? " selected" : ""}>${esc(v)}</option>`).join("");
