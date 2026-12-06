@@ -1,8 +1,8 @@
-# Hive
+<p align="center"><img src="logo.svg" width="72" height="72" alt="Hive logo"></p>
+
+<h1 align="center">Hive</h1>
 
 A calm, live board for all your projects' `TASKS.md` files, on your own Mac.
-
-![Hive](logo.svg)
 
 - Finds every `TASKS.md` one or two folders inside your home folder by itself.
 - Columns by status, date or project, with optional swimlanes per project.
