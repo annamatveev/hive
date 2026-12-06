@@ -1009,7 +1009,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   .search-opts { display:flex; gap: 8px; align-items:center; padding: 6px 14px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--faint); }
   .search-opts label { display:flex; gap: 5px; align-items:center; cursor: pointer; }
   .task.blocked { opacity: .62; } .task.blocked:hover { opacity: 1; }
-  .details li.check { list-style: none; margin-left: -14px; } .details li.check.ok { color: var(--faint); text-decoration: line-through; }
+  .details li + li { margin-top: 4px; } .details li.check.ok { color: var(--faint); text-decoration: line-through; }
   .warnbar { margin-top: 12px; border: 1px solid color-mix(in srgb, var(--amber) 40%, var(--line)); background: color-mix(in srgb, var(--amber) 8%, var(--surface)); border-radius: 10px; padding: 8px 12px; font-size: 12.5px; color: var(--soft); }
   .warnbar summary { cursor: pointer; color: var(--amber); font-weight: 600; }
   .warnbar ul { margin: 6px 0 2px; padding-left: 18px; } .warnbar code { font-size: 11.5px; color: var(--ink); }
@@ -1057,7 +1057,11 @@ TEMPLATE = r"""<!DOCTYPE html>
   .meta > * { flex: none; }
   .meta .proj { flex: 0 1 auto; min-width: 0; }
   .task:hover .open.work, .task:focus-within .open.work { opacity: 1; }
-  .details { margin: 8px 0 0; padding: 8px 0 0 16px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--soft); }
+  .preview { margin-top: 3px; font-size: 12.5px; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .task.open .preview { display: none; }
+  .seemore { display: inline-block; margin-top: 2px; font-size: 11.5px; color: var(--accent); cursor: pointer; }
+  .seemore:hover { text-decoration: underline; }
+  .details { margin: 8px 0 0; padding: 8px 0 0 0; list-style: none; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--soft); }
   .details a { color: var(--accent); word-break: break-all; }
   .empty { color: var(--faint); font-size: 12px; padding: 12px 4px; text-align: center; }
   footer { margin-top: 30px; color: var(--faint); font-size: 12px; }
@@ -1268,7 +1272,14 @@ function card(t, opts = {}) {
     .find(x => x && x.protocol === "https:" && x.hostname === "claude.ai"
       && /^\/(chat\/[A-Za-z0-9_-]{1,80}|code\/session_[A-Za-z0-9_-]{1,80})$/.test(x.pathname));
   const sched = !t.done && t.due && /\bon\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/i.test(t.rest);
-  c.innerHTML = `<div class="title">${esc(t.title)}</div>
+  // short detail text shows right on the card; longer details get a "See more"
+  // the date already has its own chip, so leave "due Dec 9" out of the preview
+  const extraNoDate = extra.replace(/\b(due|on|by|from|starts?|until|before|after|arrives)\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2}(\s*-\s*\d{1,2})?/gi, "")
+    .replace(/^[\s,;:–-]+|[\s,;:–-]+$/g, "").replace(/^\((.*)\)$/, "$1").trim();
+  const previewText = (extraNoDate && !t.done ? extraNoDate : t.notes.find(n => !/^paused\b/i.test(n))) || "";
+  const longer = more.length > (previewText ? 1 : 0) || previewText.length > 70;
+  c.innerHTML = `<div class="title">${esc(t.title)}</div>${
+    previewText ? `<div class="preview">${esc(previewText)}</div>` : ""}${longer ? `<span class="seemore">See more</span>` : ""}
     <div class="meta">${live ? `<span class="live" title="Being worked on now"><i></i>${ownersOf(t).includes("Claude") ? "Claude is on it" : "In progress"}</span>` : ""}${badges(ownersOf(t))}${isQuick(t) ? `<span class="quick" title="Quick: a yes, a pick or a prompt">⚡</span>` : ""}${
       !t.done && !t.due ? `<span class="when add-date" title="Add a date">＋ date</span>` : ""}${
       sched ? `<span class="bell" title="Scheduled for that day">🔔</span>` : ""}${
@@ -1316,6 +1327,8 @@ function card(t, opts = {}) {
   if (m) { c.classList.add("has-more"); c.onclick = e => {
     if (e.target.closest("a, .editing, .date-pick, .when.editable")) return;
     const d = c.querySelector(".details"); d.hidden = !d.hidden;
+    c.classList.toggle("open", !d.hidden);
+    const sm = c.querySelector(".seemore"); if (sm) sm.textContent = d.hidden ? "See more" : "See less";
   }; }
   if (["status", "date"].includes(state.cols) && !opts.strip && !t.archived) {
     c.draggable = true;
