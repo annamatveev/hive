@@ -1045,7 +1045,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   .when.editable { cursor: pointer; } .when.editable:hover { box-shadow: inset 0 0 0 1px var(--line2); }
   .when.add-date { opacity: 0; color: var(--faint); background: transparent; border: 1px dashed var(--line2); }
   .task:hover .when.add-date { opacity: 1; }
-  .date-pick { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+  .date-pick { position: absolute; opacity: 0; border: 0; padding: 0; margin: 0; z-index: 2; }
   .open { color: var(--faint); font-size: 11.5px; text-decoration: none; white-space: nowrap; }
   .open:hover { color: var(--accent); }
   .open.work { margin-left: auto; padding: 2px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--soft); font-size: 11.5px; font-weight: 600; }
@@ -1301,6 +1301,8 @@ function card(t, opts = {}) {
       w.onclick = e => {
         e.stopPropagation();
         const inp = el("input"); inp.type = "date"; inp.className = "date-pick"; inp.value = t.due || "";
+        // sit exactly on top of the date chip, so the browser opens its picker right there
+        Object.assign(inp.style, { left: w.offsetLeft + "px", top: w.offsetTop + "px", width: w.offsetWidth + "px", height: w.offsetHeight + "px" });
         w.after(inp);
         inp.onchange = () => editTask(t, { due: inp.value || "" });
         inp.onblur = () => inp.remove();
