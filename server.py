@@ -1250,6 +1250,12 @@ TEMPLATE = r"""<!DOCTYPE html>
   .menu-item.on { font-weight: 650; }
   .menu-item .dot { margin-right: 0; }
   .menu-item .badge { width: 18px; height: 18px; font-size: 10px; }
+  .pick-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .tpick { padding: 6px; }
+  .tpick-q { width: 100%; border: 1px solid var(--line); background: var(--bg); color: var(--ink); border-radius: 7px; padding: 7px 9px; font: 13px inherit; font-family: inherit; margin-bottom: 4px; }
+  .tpick-q:focus { outline: none; border-color: var(--honey); }
+  .tpick-list { max-height: 260px; overflow-y: auto; display: grid; gap: 1px; }
+  .tp-proj { margin-left: auto; font-size: 11px; color: var(--faint); flex: none; padding-left: 8px; }
   .tm-quick { justify-self: start; border: 1px solid var(--line); background: var(--surface); color: var(--soft); border-radius: 999px; padding: 4px 12px; font: 500 12.5px inherit; font-family: inherit; cursor: pointer; }
   .tm-quick[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: color-mix(in srgb, var(--honey) 60%, var(--line)); font-weight: 650; }
   .tm-date.pill { font-weight: 500; }
@@ -1733,7 +1739,7 @@ function openTaskModal(t) {
       <div class="tm-f"><span>Date</span><button type="button" class="tm-date pill"></button></div>
     </div>
     <button type="button" class="tm-quick" aria-pressed="${isQuick(t)}" title="Just a yes, a pick or a short prompt">⚡ Quick</button>
-    <label class="tm-field">Blocked by<input name="blockedBy" placeholder="Title of the task this waits for" value="${esc(t.blockedBy || "")}"></label>
+    <div class="tm-field">Blocked by<div data-pick="blocked"></div></div>
     <label class="tm-field">Notes<textarea name="notes" rows="4" placeholder="One line per note. Links are fine.">${esc(notes)}</textarea></label>
     <div class="tm-field">Checklist<div class="tm-steps"></div><button type="button" class="tm-add">+ Add a step</button></div>
     <div class="tm-foot">
@@ -1749,6 +1755,7 @@ function openTaskModal(t) {
     project: pillPick(DATA.projects.map(p => ({ v: p.name, html: `<span class="dot" style="background:${p.colour}"></span>${esc(p.name)}` })), t.project),
     owner: pillPick([{ v: "", html: `<span class="muted">Nobody</span>` }, ...owners.map(o => ({ v: o, html: `${badges(o.split(" + "))}<span>${esc(o)}</span>` }))], t.owner),
   };
+  pickers.blocked = taskPick(t, t.blockedBy || "");
   Object.entries(pickers).forEach(([k, pk]) => form.querySelector(`[data-pick="${k}"]`).replaceWith(pk.el));
   const qb = form.querySelector(".tm-quick");
   qb.onclick = () => qb.setAttribute("aria-pressed", qb.getAttribute("aria-pressed") !== "true");
@@ -1777,7 +1784,7 @@ function openTaskModal(t) {
   form.onsubmit = async e => {
     e.preventDefault();
     const fields = { title: ttl.value, section: pickers.section.value(), project: pickers.project.value(), owner: pickers.owner.value(),
-      due: f.due, quick: qb.getAttribute("aria-pressed") === "true", blockedBy: form.blockedBy.value, notes: form.notes.value, checks: f.checks };
+      due: f.due, quick: qb.getAttribute("aria-pressed") === "true", blockedBy: pickers.blocked.value(), notes: form.notes.value, checks: f.checks };
     try {
       const r = await fetch("/update", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ project: t.project, line: t.line, raw: t.raw, fields }) });
@@ -1789,6 +1796,56 @@ function openTaskModal(t) {
   body.appendChild(form);
   box.hidden = false;
   grow(ttl); ttl.focus();
+}
+// "Blocked by": pick another open task (type to filter); stored as its title, like `blocked by: <title>`
+function taskPick(self, cur) {
+  let value = cur;
+  const btn = el("button", "pill pick"); btn.type = "button"; btn.setAttribute("aria-haspopup", "listbox");
+  const find = v => DATA.tasks.find(o => !o.done && o.title.toLowerCase().includes(v.toLowerCase()));
+  const draw = () => {
+    const o = value && find(value);
+    btn.innerHTML = (value ? `${o ? `<span class="dot" style="background:${o.colour}"></span>` : ""}<span class="pick-txt">${esc(o ? o.title : value)}</span>` : `<span class="muted">Not blocked</span>`)
+      + `<svg class="chev" viewBox="0 0 10 6" width="9" height="6"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`;
+  };
+  draw();
+  const open = () => {
+    closeCal();
+    const menu = calEl = el("div", "cal menu tpick"); menu.onclick = e => e.stopPropagation();
+    menu.innerHTML = `<input class="tpick-q" placeholder="Search open tasks…" aria-label="Search open tasks"><div class="tpick-list" role="listbox"></div>`;
+    const q = menu.querySelector("input"), list = menu.querySelector(".tpick-list");
+    const pool = DATA.tasks.filter(o => !o.done && !o.archived && o !== self);
+    let items = [], i = 0;
+    const pick = v => { value = v; draw(); closeCal(); btn.focus(); };
+    const fill = () => {
+      const w = q.value.toLowerCase().trim();
+      list.innerHTML = "";
+      items = [];
+      const none = el("button", "menu-item", `<span class="muted">Not blocked</span>`); none.type = "button"; none.onclick = () => pick("");
+      list.appendChild(none); items.push(none);
+      pool.filter(o => !w || `${o.title} ${o.project}`.toLowerCase().includes(w)).slice(0, 50).forEach(o => {
+        const it = el("button", "menu-item" + (value && o.title === value ? " on" : ""),
+          `<span class="dot" style="background:${o.colour}"></span><span class="pick-txt">${esc(o.title)}</span><span class="tp-proj">${esc(o.project)}</span>`);
+        it.type = "button"; it.onclick = () => pick(o.title); list.appendChild(it); items.push(it);
+      });
+      i = 0;
+    };
+    q.oninput = fill;
+    menu.onkeydown = e => {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); i = (i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length; items[i].focus(); }
+      else if (e.key === "Enter" && document.activeElement === q && items[1]) { e.preventDefault(); items[1].click(); }
+      else if (e.key === "Escape") { closeCal(); btn.focus(); }
+      e.stopPropagation();
+    };
+    fill();
+    document.body.appendChild(menu);
+    const r = btn.getBoundingClientRect(), mw = Math.max(r.width, 320);
+    const top = r.bottom + 6 + menu.offsetHeight > innerHeight - 8 ? Math.max(8, r.top - menu.offsetHeight - 6) : r.bottom + 6;
+    Object.assign(menu.style, { left: Math.min(r.left, innerWidth - mw - 8) + "px", top: top + "px", width: mw + "px" });
+    q.focus();
+  };
+  btn.onclick = e => { e.stopPropagation(); calEl && calEl.classList.contains("tpick") ? closeCal() : open(); };
+  btn.onkeydown = e => { if (e.key === "ArrowDown") { e.preventDefault(); open(); } };
+  return { el: btn, value: () => value };
 }
 function pillPick(options, cur) {
   let value = options.some(o => o.v === cur) ? cur : options[0].v;
