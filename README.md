@@ -4,6 +4,13 @@
 
 A calm, live board for all your projects' `TASKS.md` files, on your own Mac.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/board-dark.png">
+  <img src="docs/board-light.png" alt="Hive board: tasks from three projects in status columns, one row per project, with a Today strip on top">
+</picture>
+
+<sub>Demo data. Light and dark follow your system.</sub>
+
 - Finds every `TASKS.md` one or two folders inside your home folder by itself.
 - Columns by status, date or project, with optional swimlanes per project.
 - Drag a card to move the task in its `TASKS.md`. ⌘Z / Ctrl+Z undoes it.
