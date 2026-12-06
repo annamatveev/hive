@@ -1022,10 +1022,11 @@ TEMPLATE = r"""<!DOCTYPE html>
   .sw-why { font-size: 12px; color: var(--soft); }
   .sw-then { font-size: 12px; color: var(--faint); margin-left: auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .live { display:inline-flex; align-items:center; gap: 5px; font-size: 11px; font-weight: 600; color: var(--claude); white-space: nowrap; }
-  .live i { width: 7px; height: 7px; border-radius: 50%; background: var(--claude); box-shadow: 0 0 0 0 var(--claude); animation: pulse 1.8s ease-out infinite; }
-  @keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--claude) 60%, transparent); } 100% { box-shadow: 0 0 0 7px transparent; } }
+  .live i { width: 6px; height: 6px; border-radius: 50%; background: var(--claude); animation: pulse 2s ease-in-out infinite; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
   @media (prefers-reduced-motion: reduce) { .live i { animation: none; } }
-  .task:focus { outline: 2px solid var(--honey); outline-offset: 1px; }
+  .task:focus { outline: none; }
+  .task:focus-visible { outline: 2px solid var(--honey); outline-offset: 1px; }
   .task.flash { animation: flash 1.2s ease-out; }
   @keyframes flash { 0%, 40% { box-shadow: 0 0 0 3px var(--honey); } 100% { box-shadow: var(--shadow); } }
   .overlay { position: fixed; inset: 0; z-index: 30; background: rgba(10,10,14,.45); display:flex; align-items:flex-start; justify-content:center; padding-top: 12vh; }
@@ -1043,9 +1044,11 @@ TEMPLATE = r"""<!DOCTYPE html>
   .kbd-hint { margin-left: auto; color: var(--faint); font-size: 12px; cursor: pointer; }
   .title.editing { outline: 2px solid var(--honey); outline-offset: 2px; border-radius: 4px; cursor: text; }
   .when.editable { cursor: pointer; } .when.editable:hover { box-shadow: inset 0 0 0 1px var(--line2); }
-  .when.add-date { opacity: 0; color: var(--faint); background: transparent; border: 1px dashed var(--line2); }
+  .when.add-date { opacity: 0; color: var(--faint); background: transparent; padding: 1px 2px; }
+  .when.add-date:hover { color: var(--soft); box-shadow: none !important; }
   .task:hover .when.add-date { opacity: 1; }
-  .cal { position: fixed; z-index: 40; width: 236px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-up); padding: 10px; font-size: 12.5px; }
+  .cal { position: fixed; z-index: 40; width: 236px; background: var(--surface); border: 1px solid var(--line2); border-radius: 12px;
+    box-shadow: 0 12px 32px rgba(0,0,0,.28), 0 2px 6px rgba(0,0,0,.12); padding: 10px; font-size: 12.5px; }
   .cal button { font: inherit; color: var(--ink); background: none; border: 0; cursor: pointer; border-radius: 6px; }
   .cal-head { display:flex; align-items:center; justify-content: space-between; margin-bottom: 6px; }
   .cal-head b { font-size: 13px; } .cal-head button { width: 26px; height: 26px; font-size: 16px; color: var(--soft); }
@@ -1523,8 +1526,8 @@ function openCal(anchor, value, onPick) {
   document.body.appendChild(cal);
   const r = anchor.getBoundingClientRect(), cw = cal.offsetWidth, ch = cal.offsetHeight;
   let left = Math.min(Math.max(8, r.left), innerWidth - cw - 8);
-  let top = r.bottom + 6;
-  if (top + ch > innerHeight - 8) top = Math.max(8, r.top - ch - 6);  // not enough room below: open above
+  let top = r.bottom + 8;
+  if (top + ch > innerHeight - 8) top = Math.max(8, r.top - ch - 8);  // not enough room below: open above
   Object.assign(cal.style, { left: left + "px", top: top + "px" });
 }
 document.addEventListener("click", e => { if (calEl && !calEl.contains(e.target)) closeCal(); });
