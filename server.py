@@ -564,7 +564,10 @@ TEMPLATE = r"""<!DOCTYPE html>
   .open:hover { color: var(--accent); }
   .open.work { margin-left: auto; padding: 2px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--soft); font-size: 11.5px; font-weight: 600; }
   .open.work:hover { background: var(--honey); border-color: var(--honey); color: #2b1d03; }
-  .task .open.work { opacity: 0; transition: opacity .12s; }
+  /* sits in the card's bottom-right corner, over the meta row, so the card never grows on hover */
+  .task .open.work { position: absolute; right: 8px; bottom: 7px; margin: 0; opacity: 0; transition: opacity .12s;
+    background: var(--surface); box-shadow: -10px 0 8px var(--surface); padding: 2px 8px; font-size: 11px; }
+  .meta { flex-wrap: nowrap; overflow: hidden; }
   .task:hover .open.work, .task:focus-within .open.work { opacity: 1; }
   .details { margin: 8px 0 0; padding: 8px 0 0 16px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--soft); }
   .details a { color: var(--accent); word-break: break-all; }
