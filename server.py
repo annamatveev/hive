@@ -21,15 +21,40 @@ import time
 
 ROOT = pathlib.Path(os.environ.get("TASKS_ROOT", pathlib.Path.home()))
 HERE = pathlib.Path(__file__).resolve().parent
-# Your projects live in projects.json (kept off git); projects.example.json shows the shape.
-# Each entry: [name, folder under ROOT, colour] plus, optionally, the link to that project in Claude
-# (e.g. https://claude.ai/code/project/chan_...), which the "Open project" button then opens.
-_CONFIG = HERE / "projects.json"
-PROJECTS = [(x[0], x[1], x[2] if re.fullmatch(r"#[0-9a-fA-F]{3,8}", str(x[2])) else "#888888") for x in json.loads(
-    (_CONFIG if _CONFIG.exists() else HERE / "projects.example.json").read_text(encoding="utf-8"))]
-LINKS = {x[1]: x[3] for x in json.loads(
-    (_CONFIG if _CONFIG.exists() else HERE / "projects.example.json").read_text(encoding="utf-8"))
-    if len(x) > 3 and str(x[3]).startswith("https://")}
+# Your settings and Hive's own small state files live in ~/.hive (or $HIVE_HOME), never in the code
+# folder, so updating the plugin keeps them. Nothing needs to exist there: Hive finds TASKS.md by itself.
+DATA = pathlib.Path(os.environ.get("HIVE_HOME", pathlib.Path.home() / ".hive"))
+DATA.mkdir(parents=True, exist_ok=True)
+_CONFIG = DATA / "projects.json"
+if not _CONFIG.exists() and (HERE / "projects.json").exists():  # older setups kept it next to the code
+    _CONFIG.write_text((HERE / "projects.json").read_text(encoding="utf-8"), encoding="utf-8")
+
+
+def _load_config():
+    """projects.json is either a list of projects, or {"owners": [...], "projects": [...]}.
+    A project is [name, folder under your home folder, colour] plus, optionally, its Claude project link
+    (https://claude.ai/code/project/chan_...), which the "Open" buttons then use."""
+    try:
+        raw = json.loads(_CONFIG.read_text(encoding="utf-8")) if _CONFIG.exists() else []
+    except ValueError:
+        print("projects.json isn't valid JSON; ignoring it", flush=True)
+        raw = []
+    return (raw, None) if isinstance(raw, list) else (raw.get("projects", []), raw.get("owners"))
+
+
+def _default_owners():
+    try:  # your first name from this Mac's account, plus Claude
+        import pwd
+        first = (pwd.getpwuid(os.getuid()).pw_gecos or "").split()[0]
+    except Exception:
+        first = ""
+    return [first if re.fullmatch(r"[A-Za-z][\w-]{0,30}", first or "") else "Me", "Claude"]
+
+
+_RAW, _OWNERS = _load_config()
+OWNERS = [o for o in (_OWNERS or _default_owners()) if re.fullmatch(r"[A-Za-z][\w-]{0,30}", str(o))][:4] or ["Me", "Claude"]
+PROJECTS = [(x[0], x[1], x[2] if re.fullmatch(r"#[0-9a-fA-F]{3,8}", str(x[2])) else "#888888") for x in _RAW]
+LINKS = {x[1]: x[3] for x in _RAW if len(x) > 3 and str(x[3]).startswith("https://")}
 # Any other TASKS.md one or two folders under ROOT shows up by itself (name = folder name).
 SKIP = {"Library", "Applications", "Pictures", "Movies", "Music", "Public", "node_modules", "venv", "dist", "build"}
 PALETTE = ["#b9532f", "#2f6fb9", "#3f8f5a", "#7a5bb5", "#b58a2f", "#2f9aa0", "#b5487a", "#5b6b7a"]
@@ -80,7 +105,8 @@ DATE_RE = re.compile(
 )
 TASK_RE = re.compile(r"^- \[( |x|X)\] (.*)$")
 DUE_WORDS = {"due", "on", "from", "start", "starts", "by", "arrives", "until", "before", "after"}
-OWNER_RE = re.compile(r"^(Anna|Claude)(?:\s*\+\s*(Anna|Claude))?", re.I)
+_ONE = "|".join(re.escape(o) for o in OWNERS)
+OWNER_RE = re.compile(rf"^({_ONE})(?:\s*\+\s*({_ONE}))?", re.I)
 URL_RE = re.compile(r"https?://\S+")
 SELF = pathlib.Path(__file__).resolve()
 
@@ -110,7 +136,8 @@ def parse_owner(rest):
     m = OWNER_RE.match(rest.strip())
     if not m:
         return ""
-    names = [n.capitalize() for n in m.groups() if n]
+    spell = {o.lower(): o for o in OWNERS}
+    names = [spell.get(n.lower(), n) for n in m.groups() if n]
     return " + ".join(names)
 
 
@@ -148,7 +175,7 @@ def parse_file(name, colour, path, today):
 
 
 SECTIONS = ["Active", "In Progress", "Waiting On", "Someday", "Done"]
-UNDO_FILE = HERE / ".undo.json"  # last 30 changes, so Cmd/Ctrl+Z works even after a restart
+UNDO_FILE = DATA / "undo.json"  # last 30 changes, so Cmd/Ctrl+Z works even after a restart
 UNDO_LOCK = threading.Lock()
 
 
@@ -259,7 +286,7 @@ def add_task(project, title, owner, due):
     title = title.replace("**", "").replace("~~", "").lstrip("-# ").strip()  # keep the line's own markdown intact
     if not title:
         raise ValueError("the task needs a title")
-    if owner not in ("Anna", "Claude", "Anna + Claude"):
+    if not all(o in OWNERS for o in owner.split(" + ")) or owner.count("+") > 1:
         raise ValueError("unknown owner")
     path = next((p for n, _, p in files() if n == project), None)
     if path is None or not path.exists():
@@ -293,7 +320,7 @@ def add_task(project, title, owner, due):
     return f"Added \"{title}\" to {project}"
 
 
-SEEN_FILE = HERE / ".seen.json"  # first day each task was seen in its column, for the "stale" flag
+SEEN_FILE = DATA / "seen.json"  # first day each task was seen in its column, for the "stale" flag
 
 
 def first_seen(tasks, today):
@@ -348,6 +375,7 @@ def render():
         "version": version(),
         "projects": [{"name": n, "colour": c, "path": str(ROOT / f), "link": LINKS.get(f, "")} for n, f, c in projects() if (ROOT / f / "TASKS.md").exists()],
         "missing": missing,
+        "owners": OWNERS,
         "tasks": tasks,
     }
     # escape <, > and & so text from a TASKS.md can never close the <script> tag
@@ -524,7 +552,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; vertical-align: 0; }
   .badge { display:inline-flex; align-items:center; justify-content:center; width:18px; height:18px; border-radius:50%; font-size:10px; font-weight:700; color:#fff; flex: none; box-shadow: 0 0 0 2px var(--surface); }
   .badge + .badge { margin-left: -8px; }
-  .badge.b-anna { background: var(--anna); } .badge.b-claude { background: var(--claude); }
+  .badge.b-0 { background: var(--anna); } .badge.b-1 { background: var(--claude); } .badge.b-2 { background: var(--slate); } .badge.b-3, .badge.b-9 { background: var(--faint); }
   .badge.big { width:26px; height:26px; font-size:12px; cursor:pointer; border: none; opacity:.35; margin-left: 0; box-shadow: none; transition: opacity .12s; }
   .badge.big:hover { opacity: .7; }
   .badge.big[aria-pressed="true"] { opacity:1; box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--ink); }
@@ -609,7 +637,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   <form class="addbox" id="add" autocomplete="off">
     <input type="text" name="title" placeholder="Add a task… (press Enter)" aria-label="New task">
     <select name="project" aria-label="Project"></select>
-    <select name="owner" aria-label="Who"><option>Anna</option><option>Claude</option><option>Anna + Claude</option></select>
+    <select name="owner" aria-label="Who"></select>
     <input type="date" name="due" aria-label="Due date (optional)">
     <button type="submit">Add</button>
   </form>
@@ -644,7 +672,9 @@ const COLS = [["status", "By status"], ["date", "By date"], ["project", "By proj
 const LANES = [["project", "By project"], ["none", "None"]];
 const STATUS = [["Active", "Active"], ["In progress", "In Progress"], ["Waiting on", "Waiting On"], ["Someday", "Someday"], ["Done (last 7 days)", "Done"]];
 const ST_CLASS = { "Active": "st-active", "In progress": "st-progress", "Waiting on": "st-waiting", "Someday": "st-someday", "Done (last 7 days)": "st-done" };
-const OWNERS = { Anna: "A", Claude: "C" };
+const OWNERS = Object.fromEntries(DATA.owners.map(o => [o, o[0].toUpperCase()]));
+const OWNER_IDX = Object.fromEntries(DATA.owners.map((o, i) => [o, i]));
+const OWNER_STRIP = new RegExp(`^(${DATA.owners.join("|")})(\\s*\\+\\s*(${DATA.owners.join("|")}))?\\b[,;:]?\\s*`, "i");
 const savedCols = localStorage.getItem("cols3"), savedLanes = localStorage.getItem("lanes3");
 const state = {
   owner: "All", quick: false, projects: new Set(DATA.projects.map(p => p.name)),
@@ -678,7 +708,7 @@ function chip(label, pressed, onClick, colour) {
   b.setAttribute("aria-pressed", pressed); b.onclick = onClick; return b;
 }
 function badges(owner) {
-  return owner.map(o => `<span class="badge b-${o.toLowerCase()}" title="${o}">${OWNERS[o] || o[0]}</span>`).join("");
+  return owner.map(o => `<span class="badge b-${OWNER_IDX[o] ?? 9}" title="${esc(o)}">${esc(OWNERS[o] || o[0])}</span>`).join("");
 }
 function renderBars() {
   const v = document.getElementById("views"); v.innerHTML = "";
@@ -694,7 +724,7 @@ function renderBars() {
   o.appendChild(el("span", "seg-label", "Who"));
   o.appendChild(chip("Everyone", state.owner === "All", () => { state.owner = "All"; render(); }));
   Object.keys(OWNERS).forEach(name => {
-    const b = el("button", `badge big b-${name.toLowerCase()}`, OWNERS[name]);
+    const b = el("button", `badge big b-${OWNER_IDX[name]}`, esc(OWNERS[name]));
     b.title = `Only ${name}'s tasks`; b.setAttribute("aria-label", b.title);
     b.setAttribute("aria-pressed", state.owner === name);
     b.onclick = () => { state.owner = state.owner === name ? "All" : name; render(); };
@@ -715,14 +745,14 @@ function renderBars() {
   document.getElementById("projsum").innerHTML = `Projects <span class="count">${n === total ? "All" : `${n} of ${total}`}</span> ▾`;
 }
 
-// "Quick" = a few minutes of Anna's time: a yes/no, a pick, an approval or pasting a prompt.
+// "Quick" = a few minutes of your time (the first owner): a yes/no, a pick, an approval or pasting a prompt.
 // Tag a task with #quick to mark it by hand, or #notquick to unmark one the guess got wrong.
 const QUICK_RE = /\b(approve|approval|yes|decide|decision|pick|choose|confirm|ok|okay|paste|send the prompt|reply)\b/i;
 function isQuick(t) {
   const text = `${t.title} ${t.rest}`;
   if (/#notquick\b/i.test(text)) return false;
   if (/#quick\b/i.test(text)) return true;
-  return !t.done && ownersOf(t).includes("Anna") && QUICK_RE.test(text);
+  return !t.done && ownersOf(t).includes(DATA.owners[0]) && QUICK_RE.test(text);
 }
 function ownersOf(t) { return (t.owner || "").split(/\s*\+\s*/).filter(Boolean); }
 function card(t, opts = {}) {
@@ -736,7 +766,7 @@ function card(t, opts = {}) {
   let when = "";
   if (t.done && t.doneOn) when = `done ${fmt(parse(t.doneOn))}`;
   else if (t.due) when = `${fmt(parse(t.due))}${t.end ? "–" + fmt(parse(t.end)) : ""} · ${rel(n)}`;
-  const extra = t.rest.replace(/^(Anna|Claude)(\s*\+\s*(Anna|Claude))?\b[,;:]?\s*/i, "");
+  const extra = t.rest.replace(OWNER_STRIP, "");
   const more = [];
   if (extra && !t.done) more.push(`<li>${esc(extra)}</li>`);
   if (t.since) more.push(`<li>Since ${fmt(parse(t.since))} (${-diff(t.since)} days)</li>`);
@@ -939,6 +969,7 @@ if (sessionStorage.getItem("toast")) { setTimeout(() => toast(sessionStorage.get
 // Quick add: writes "- [ ] **Title** - Owner, due Mon D" into that project's Active section
 const addForm = document.getElementById("add");
 DATA.projects.forEach(p => addForm.project.add(new Option(p.name, p.name)));
+[...DATA.owners, ...(DATA.owners.length > 1 ? [`${DATA.owners[0]} + ${DATA.owners[1]}`] : [])].forEach(o => addForm.owner.add(new Option(o, o)));
 addForm.project.value = localStorage.getItem("addProject") || (DATA.projects[0] || {}).name || "";
 addForm.onsubmit = async e => {
   e.preventDefault();

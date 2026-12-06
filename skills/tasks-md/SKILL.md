@@ -17,7 +17,8 @@ Keep this format so the board shows each task in the right place.
 
 ## A task line
 `- [ ] **Short task title** - Owner, due Dec 9`
-- Owner is who acts: `Anna`, `Claude`, or `Anna + Claude`.
+- Owner is who acts: the user's first name, `Claude`, or both (`Dana + Claude`). Use the names in
+  `~/.hive/projects.json` under "owners" if it has them; otherwise the user's first name.
 - Dates: `due Dec 9`, `on Dec 20` (a scheduled check), `since Dec 1` (how long it has waited).
   Write only the date in the file, never "in 3 days", since that goes stale.
 - Details go on indented sub-bullets (`  - ...`), links included.
