@@ -25,7 +25,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 # Each entry: [name, folder under ROOT, colour] plus, optionally, the link to that project in Claude
 # (e.g. https://claude.ai/code/project/chan_...), which the "Open project" button then opens.
 _CONFIG = HERE / "projects.json"
-PROJECTS = [tuple(x[:3]) for x in json.loads(
+PROJECTS = [(x[0], x[1], x[2] if re.fullmatch(r"#[0-9a-fA-F]{3,8}", str(x[2])) else "#888888") for x in json.loads(
     (_CONFIG if _CONFIG.exists() else HERE / "projects.example.json").read_text(encoding="utf-8"))]
 LINKS = {x[1]: x[3] for x in json.loads(
     (_CONFIG if _CONFIG.exists() else HERE / "projects.example.json").read_text(encoding="utf-8"))
@@ -256,6 +256,7 @@ def move_task(project, line, raw, to):
 def add_task(project, title, owner, due):
     """Add '- [ ] **Title** - Owner, due Mon D' at the end of Active in that project's TASKS.md."""
     title = " ".join(str(title).split())[:300]
+    title = title.replace("**", "").replace("~~", "").lstrip("-# ").strip()  # keep the line's own markdown intact
     if not title:
         raise ValueError("the task needs a title")
     if owner not in ("Anna", "Claude", "Anna + Claude"):
@@ -480,15 +481,12 @@ TEMPLATE = r"""<!DOCTYPE html>
   header h1 { letter-spacing: .01em; }
   header h1 { font-size: 15px; font-weight: 650; margin: 0; letter-spacing: -0.01em; }
   header p { margin: 0; color: var(--faint); font-size: 12px; }
-  .stats { display:flex; gap: 8px; }
-  .stat { display:flex; align-items:center; gap: 10px; padding: 6px 14px 6px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow); min-width: 112px; }
-  .stat i { width: 28px; height: 28px; border-radius: 8px; display:grid; place-items:center; font-style: normal; font-size: 13px; background: var(--col); color: var(--soft); }
-  .stat b { display:block; font-size: 17px; font-weight: 700; line-height: 1.1; letter-spacing: -0.01em; }
-  .stat span { display:block; color: var(--faint); font-size: 11px; font-weight: 500; }
-  .stat.warn { border-color: color-mix(in srgb, var(--warn) 35%, var(--line)); }
-  .stat.warn i { background: var(--warn-soft); color: var(--warn); } .stat.warn b { color: var(--warn); }
-  .stat.hot i { background: var(--accent-soft); color: var(--accent); }
-  .stat.soon i { background: color-mix(in srgb, var(--slate) 15%, transparent); color: var(--slate); }
+  .stats { display:flex; align-items:center; gap: 16px; font-size: 12.5px; color: var(--faint); }
+  .stat { display:flex; align-items:center; gap: 6px; white-space: nowrap; }
+  .stat b { color: var(--ink); font-weight: 650; font-size: 13px; }
+  .stat .d { width: 7px; height: 7px; border-radius: 50%; background: var(--line2); }
+  .stat.warn b, .stat.warn { color: var(--warn); } .stat.warn .d { background: var(--warn); }
+  .stat.hot .d { background: var(--honey); }
   /* quick add */
   .addbox { display:flex; gap: 6px; align-items:center; margin: 16px 0 0; padding: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); }
   .addbox:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
@@ -814,11 +812,12 @@ function render() {
   };
   const dg = Object.fromEntries(dateGroups(active));
   const s = document.getElementById("stats");
-  const stat = (cls, icon, n, label) => `<div class="stat ${cls}"><i>${icon}</i><div><b>${n}</b><span>${label}</span></div></div>`;
-  s.innerHTML = stat(dg["Overdue"].length ? "warn" : "", "!", dg["Overdue"].length, "Overdue")
-    + stat(dg["Today"].length ? "hot" : "", "●", dg["Today"].length, "Due today")
-    + stat("soon", "→", dg["Next 7 days"].length, "Next 7 days")
-    + stat("", "≡", open.length, "Open tasks");
+  // a quiet line of counts; red only when something is overdue, honey for today
+  const stat = (cls, n, label) => `<span class="stat ${cls}"><span class="d"></span><b>${n}</b>${label}</span>`;
+  s.innerHTML = (dg["Overdue"].length ? stat("warn", dg["Overdue"].length, "overdue") : "")
+    + stat(dg["Today"].length ? "hot" : "", dg["Today"].length, "due today")
+    + stat("", dg["Next 7 days"].length, "next 7 days")
+    + stat("", open.length, "open");
 
   renderStrip(dg, open);
   const box = document.getElementById("groups"); box.innerHTML = "";
