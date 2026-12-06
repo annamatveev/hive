@@ -25,6 +25,10 @@ with one click. It runs on your own computer and reads plain files, so nothing l
 - Quick add, a Today strip, ⚡ quick tasks, stale flags, and one click into the project in Claude.
 - See what Claude is working on right now: In progress cards pulse, with a link to the conversation.
 - ⌘K search across every task, a "Done this week" view, and keyboard shortcuts (J/K, E, D, O, press ? for all).
+- ✨ **What next?** (button, N key or `/hive next`) suggests the task to do now, and why.
+- Checklists under a task show progress on the card; `blocked by:` dims a task until the other one is done.
+- A warning shows any line Hive can't read (`/hive check` explains it), so nothing silently disappears.
+- **Export** downloads the board as a Markdown report (`/hive report` in chat).
 - `/hive today` gives a short digest in chat; `/hive demo` opens a sample board to try it safely.
 - Refreshes by itself when any `TASKS.md` changes. Standard library Python only, listens on this
   computer only (127.0.0.1), no accounts, nothing leaves your computer.
@@ -79,6 +83,15 @@ Or just `python3 server.py`. Editing `server.py` restarts the server and reloads
 ## Someday
 ## Done
 - [x] ~~Ship the logo~~ (2026-12-06)
+```
+
+Steps and blockers:
+
+```
+- [ ] **Write the "about us" page** - Dana + Claude, due Dec 11
+  - [x] Collect three customer quotes
+  - [ ] Add the team photo
+- [ ] **Online gift cards** - Dana, blocked by: Domain transfer
 ```
 
 MIT licensed.

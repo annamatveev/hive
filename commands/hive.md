@@ -1,6 +1,6 @@
 ---
-description: Open the Hive board of all your projects' TASKS.md. "/hive today" gives a short digest; "/hive demo" opens a sample board.
-argument-hint: "[today | demo]"
+description: Open the Hive board of all your projects' TASKS.md. Also "/hive today", "/hive next", "/hive check", "/hive report" and "/hive demo".
+argument-hint: "[today | next | check | report | demo]"
 ---
 
 The user ran `/hive $ARGUMENTS`.
@@ -9,6 +9,16 @@ The user ran `/hive $ARGUMENTS`.
 Windows if `python3` isn't found) and show its output as a short digest in chat: overdue, due today,
 next 2 days, stuck tasks, quick ones, and what's in progress. Keep the user's wording of each task.
 Add one line suggesting what to start with. Don't change any TASKS.md.
+
+**If the argument is `next`:** run `python3 "${CLAUDE_PLUGIN_ROOT}/server.py" --next` and tell the user,
+in one or two lines, which task to do now and why, then the runner-ups. Offer to start the first one
+(and if they say yes, follow the tasks-md skill: move it to In Progress first).
+
+**If the argument is `check`:** run `python3 "${CLAUDE_PLUGIN_ROOT}/server.py" --check` and explain each
+problem line in plain words, with the fix. Only fix a file if the user says so.
+
+**If the argument is `report`:** run `python3 "${CLAUDE_PLUGIN_ROOT}/server.py" --report`, save the output
+as `hive-report-<YYYY-MM-DD>.md` in the current folder, and show a three-line summary.
 
 **If the argument is `demo`:** start `python3 "${CLAUDE_PLUGIN_ROOT}/server.py" --demo` in the
 background. It writes sample projects to a temporary folder and serves them on

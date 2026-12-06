@@ -22,6 +22,11 @@ Keep this format so the board shows each task in the right place.
 - Dates: `due Dec 9`, `on Dec 20` (a scheduled check), `since Dec 1` (how long it has waited).
   Write only the date in the file, never "in 3 days", since that goes stale.
 - Details go on indented sub-bullets (`  - ...`), links included.
+- Steps: put a checklist under a task as sub-items, `  - [ ] Step` (two spaces, then the dash).
+  The board shows the progress (☑ 2/3). Tick each step (`  - [x]`) as you finish it, and only move
+  the task to Done when every step is ticked.
+- Blocked: if a task can't start until another one is done, add `blocked by: <the other task's title>`
+  to its line or as a sub-bullet. The board dims it until that task is done.
 - Add `#quick` to a task that only needs a yes, a pick or a short prompt from the user,
   and `#notquick` if the board guessed wrong.
 
@@ -37,6 +42,10 @@ if you know its address (for example a `https://claude.ai/code/session_…` link
 `  - Conversation: https://claude.ai/code/session_…`
 Only for tasks you add or start from now on; don't go back and add links to old ones.
 The board shows it as an "Open conversation" link on the card.
+
+## Check your edits
+After changing a TASKS.md, run `python3 "${CLAUDE_PLUGIN_ROOT}/server.py" --check` if you can. It lists any
+line the board can't show (a task above the first `##` section, a broken checkbox, an unknown section).
 
 ## Always
 - Search the file before adding a task, so there are no duplicates.

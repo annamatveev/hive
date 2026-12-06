@@ -39,6 +39,9 @@ def _make_demo():
 - [ ] **Approve the new menu photos** - Dana, due {d(0)}
 - [ ] **Fix the checkout button on mobile** - Claude, due {d(-1)}
 - [ ] **Write the "about us" page** - Dana + Claude, due {d(4)}
+  - [x] Collect three customer quotes
+  - [x] Draft the story
+  - [ ] Add the team photo
 - [ ] **Pick a color for the holiday banner** - Dana, due {d(9)}
   - Two options in the shared folder.
 
@@ -49,7 +52,7 @@ def _make_demo():
 - [ ] **Domain transfer from the old host** - Dana, since {d(-8)}
 
 ## Someday
-- [ ] **Online gift cards** - Dana
+- [ ] **Online gift cards** - Dana, blocked by: Domain transfer
 
 ## Done
 - [x] ~~Set up the order form~~ ({iso(-1)})
@@ -230,6 +233,36 @@ def parse_owner(rest):
     return " + ".join(names)
 
 
+BLOCKED_RE = re.compile(r"\bblocked by:?\s*\"?(.+?)\"?\s*(?:[;)]|$)", re.I)
+
+
+def _blocked_by(text):
+    m = BLOCKED_RE.search(text)
+    return m.group(1).strip(" .*~") if m else ""
+
+
+def check_file(name, path):
+    """Lines Hive can't read the way the writer probably meant. Returns [(line number, text, why)]."""
+    out, section, seen_task = [], None, False
+    for i, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        line = raw.rstrip()
+        if line.startswith("## "):
+            section = line[3:].strip()
+            if section not in SECTIONS:
+                out.append((i, line, f'unknown section; Hive knows {", ".join(SECTIONS)}'))
+            continue
+        if TASK_RE.match(line):
+            if section is None:
+                out.append((i, line, "task above the first ## section, so it has no column"))
+            seen_task = True
+            continue
+        if re.match(r"^\s*[-*+]\s*\[[ xX]?\]", line) and not line.startswith("  - "):
+            out.append((i, line, 'looks like a task but needs exactly "- [ ] " at the start of the line'))
+        elif re.match(r"^\s*[-*]\s*\[[ xX]\]", line) and line.startswith("   "):
+            out.append((i, line, "sub-items need exactly two spaces before the dash"))
+    return out
+
+
 def parse_file(name, colour, path, today):
     tasks, section, current = [], "", None
     for i, raw in enumerate(path.read_text(encoding="utf-8").splitlines()):
@@ -248,12 +281,19 @@ def parse_file(name, colour, path, today):
             current = {
                 "project": name, "colour": colour, "section": section, "done": done, "line": i, "raw": raw,
                 "title": title.strip(), "rest": rest.strip(), "owner": parse_owner(rest),
-                "due": due, "end": end, "since": since, "notes": [], "links": [],
+                "due": due, "end": end, "since": since, "notes": [], "links": [], "checks": [],
+                "blockedBy": _blocked_by(rest),
                 "doneOn": (re.search(r"\d{4}-\d{2}-\d{2}", body) or [None])[0] if done else None,
             }
             tasks.append(current)
             continue
         if current and line.startswith("  - "):
+            c = re.match(r"^  - \[( |x|X)\] (.*)$", line)  # a checklist item under the task
+            if c:
+                current["checks"].append({"done": c.group(1) != " ", "text": c.group(2).strip()})
+                continue
+            if not current["blockedBy"]:
+                current["blockedBy"] = _blocked_by(line)
             note = line[4:].strip()
             for url in URL_RE.findall(note):
                 current["links"].append(url.rstrip(").,"))
@@ -491,7 +531,112 @@ def first_seen(tasks, today):
     return tasks
 
 
+def resolve_blocked(tasks):
+    """A task is blocked while the task it names (same project first, by title) is still open."""
+    for t in tasks:
+        t["blocked"] = False
+        want = t.get("blockedBy", "").lower()
+        if not want or t["done"]:
+            continue
+        cands = [o for o in tasks if o is not t and want in o["title"].lower()]
+        cands.sort(key=lambda o: o["project"] != t["project"])
+        if cands:
+            t["blocked"] = not cands[0]["done"]
+            t["blockedByProject"] = cands[0]["project"]
+    return tasks
+
+
+def all_tasks():
+    today = datetime.date.today()
+    tasks = []
+    for name, colour, p in files():
+        if p.exists():
+            try:
+                tasks += parse_file(name, colour, p, today)
+            except Exception:
+                pass
+    first_seen(tasks, today)
+    return resolve_blocked(tasks)
+
+
 QUICK_WORDS = re.compile(r"\b(approve|approval|yes|decide|decision|pick|choose|confirm|ok|okay|paste|send the prompt|reply)\b", re.I)
+
+
+def _is_quick(t):
+    text = f"{t['title']} {t['rest']}".lower()
+    if "#notquick" in text:
+        return False
+    return "#quick" in text or (OWNERS[0] in t["owner"] and bool(QUICK_WORDS.search(text)))
+
+
+def next_tasks(limit=3):
+    """What to do now, for you (the first owner): late first, then today, your in-progress work,
+    soon, quick ones, and stuck ones. Skips blocked, Waiting On and Someday. Returns [(task, why)]."""
+    today = datetime.date.today()
+    picks = []
+    for t in all_tasks():
+        if t["done"] or t["blocked"] or t["section"] in ("Waiting On", "Someday") or OWNERS[0] not in t["owner"]:
+            continue
+        n = (datetime.date.fromisoformat(t["due"]) - today).days if t["due"] else None
+        score, why = 0, []
+        if n is not None and n < 0:
+            score += 100 - n; why.append(f"{-n} day{'s' if n < -1 else ''} late")
+        elif n == 0:
+            score += 80; why.append("due today")
+        elif n is not None and n <= 2:
+            score += 45 - n; why.append("due tomorrow" if n == 1 else "due in 2 days")
+        if t["section"] == "In Progress":
+            score += 60; why.append("already in progress")
+        if _is_quick(t):
+            score += 25; why.append("quick: just a yes, a pick or a prompt")
+        if t["checks"]:
+            left = sum(not c["done"] for c in t["checks"])
+            if left and left <= 2:
+                score += 10; why.append(f"only {left} step{'s' if left > 1 else ''} left")
+        if score == 0 and t["section"] == "Active":
+            score, why = 3, ["no date, next in line"]
+        picks.append((score, t, ", ".join(why)))
+    picks.sort(key=lambda x: (-x[0], x[1]["due"] or "9999"))
+    return [(t, why) for _, t, why in picks[:limit]]
+
+
+def report():
+    """The board as a Markdown report, for a weekly review or to share."""
+    today = datetime.date.today()
+    tasks = all_tasks()
+    open_ = [t for t in tasks if not t["done"]]
+
+    def days(iso):
+        return (datetime.date.fromisoformat(iso) - today).days
+
+    def row(t, extra=""):
+        who = f" · {t['owner']}" if t["owner"] else ""
+        when = ""
+        if t["due"]:
+            d = datetime.date.fromisoformat(t["due"])
+            when = f" · {d.strftime('%b')} {d.day}"
+        prog = f" · {sum(c['done'] for c in t['checks'])}/{len(t['checks'])} steps" if t["checks"] else ""
+        return f"- **{t['title']}** ({t['project']}{who}{when}{prog}){extra}"
+
+    act = [t for t in open_ if t["section"] == "Active"]
+    groups = [
+        ("Overdue", [row(t) for t in sorted(act, key=lambda t: t["due"] or "") if t["due"] and days(t["due"]) < 0]),
+        ("Due in the next 7 days", [row(t) for t in sorted(act, key=lambda t: t["due"] or "") if t["due"] and 0 <= days(t["due"]) <= 7]),
+        ("In progress", [row(t) for t in open_ if t["section"] == "In Progress"]),
+        ("Blocked", [row(t, f" — blocked by {t['blockedBy']}") for t in open_ if t["blocked"]]),
+        ("Waiting on", [row(t) for t in open_ if t["section"] == "Waiting On"]),
+        ("Done in the last 7 days", [row(t) for t in tasks if t["done"] and t["doneOn"] and days(t["doneOn"]) >= -7]),
+    ]
+    out = [f"# Hive report, {today.strftime('%A, %B')} {today.day}, {today.year}", ""]
+    by_proj = {}
+    for t in open_:
+        by_proj[t["project"]] = by_proj.get(t["project"], 0) + 1
+    out.append("Open tasks: " + ", ".join(f"{k} {v}" for k, v in by_proj.items()) + f" (total {len(open_)})")
+    out.append("")
+    for head, rows in groups:
+        if rows:
+            out += [f"## {head}", *rows, ""]
+    return "\n".join(out).rstrip() + "\n"
 
 
 def digest():
@@ -572,6 +717,14 @@ def render():
         else:
             missing.append(name)
     first_seen(tasks, today)
+    resolve_blocked(tasks)
+    warnings = []
+    for name, colour, p in files():
+        if p.exists():
+            try:
+                warnings += [{"project": name, "line": n, "text": txt[:160], "why": why} for n, txt, why in check_file(name, p)]
+            except Exception:
+                pass
     shown = {t["project"] for t in tasks}
     data = {
         "built": datetime.datetime.now().strftime("%H:%M"),
@@ -579,6 +732,7 @@ def render():
         "projects": [{"name": n, "colour": c, "path": str(ROOT / f), "link": LINKS.get(f, "")} for n, f, c in projects() if (ROOT / f / "TASKS.md").exists()],
         "missing": missing,
         "owners": OWNERS,
+        "warnings": warnings,
         "tasks": tasks,
     }
     # escape <, > and & so text from a TASKS.md can never close the <script> tag
@@ -601,6 +755,12 @@ class Handler(BaseHTTPRequestHandler):
             body, kind = version().encode(), "text/plain"
         elif path == "/today":
             body, kind = digest().encode(), "text/plain; charset=utf-8"
+        elif path == "/report":
+            body, kind = report().encode(), "text/markdown; charset=utf-8"
+        elif path == "/next":
+            body = json.dumps([{"project": t["project"], "title": t["title"], "line": t["line"], "why": why}
+                               for t, why in next_tasks()], ensure_ascii=False).encode()
+            kind = "application/json"
         else:
             self.send_error(404)
             return
@@ -679,6 +839,25 @@ def main():
         return
     if "--today" in sys.argv:
         print(digest(), end="")
+        return
+    if "--report" in sys.argv:
+        print(report(), end="")
+        return
+    if "--next" in sys.argv:
+        picks = next_tasks()
+        if not picks:
+            print("Nothing for you right now: no dated, quick or in-progress tasks that aren't blocked.")
+        for i, (t, why) in enumerate(picks):
+            print(f"{'Do this next' if i == 0 else 'Then'}: {t['project']}: {t['title']} ({why})")
+        return
+    if "--check" in sys.argv:
+        found = False
+        for name, _, p in files():
+            if p.exists():
+                for n, txt, why in check_file(name, p):
+                    found = True
+                    print(f"{p}:{n}: {why}\n    {txt}")
+        print("" if found else "All TASKS.md files look fine.")
         return
     port = int(os.environ.get("TASKS_PORT", "8765"))
     print(f"Hive on http://localhost:{port}", flush=True)
@@ -799,6 +978,19 @@ TEMPLATE = r"""<!DOCTYPE html>
   .flag { font-size: 10.5px; font-weight: 600; border-radius: 5px; padding: 1px 6px; white-space: nowrap; }
   .flag.stale { color: var(--amber); background: color-mix(in srgb, var(--amber) 14%, transparent); }
   .quick, .bell { font-size: 11.5px; }
+  .flag.steps { color: var(--soft); background: var(--col); } .flag.steps.all { color: var(--ok); background: var(--ok-soft); }
+  .flag.block { color: var(--warn); background: var(--warn-soft); }
+  .task.blocked { opacity: .62; } .task.blocked:hover { opacity: 1; }
+  .details li.check { list-style: none; margin-left: -14px; } .details li.check.ok { color: var(--faint); text-decoration: line-through; }
+  .warnbar { margin-top: 12px; border: 1px solid color-mix(in srgb, var(--amber) 40%, var(--line)); background: color-mix(in srgb, var(--amber) 8%, var(--surface)); border-radius: 10px; padding: 8px 12px; font-size: 12.5px; color: var(--soft); }
+  .warnbar summary { cursor: pointer; color: var(--amber); font-weight: 600; }
+  .warnbar ul { margin: 6px 0 2px; padding-left: 18px; } .warnbar code { font-size: 11.5px; color: var(--ink); }
+  .tool-btn { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 5px 11px; font-size: 12.5px; cursor: pointer; color: var(--ink); }
+  .tool-btn:hover { border-color: var(--line2); }
+  .tool-btn.next { border-color: color-mix(in srgb, var(--honey) 60%, var(--line)); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .nextlist { padding: 8px; } .nextitem { padding: 10px 12px; border-radius: 8px; cursor: pointer; }
+  .nextitem:hover, .nextitem.sel { background: var(--col); } .nextitem b { display:block; font-size: 14px; } .nextitem span { font-size: 12px; color: var(--faint); }
+  .nextitem:first-child b::before { content: "→ "; color: var(--accent); }
   .live { display:inline-flex; align-items:center; gap: 5px; font-size: 11px; font-weight: 600; color: var(--claude); white-space: nowrap; }
   .live i { width: 7px; height: 7px; border-radius: 50%; background: var(--claude); box-shadow: 0 0 0 0 var(--claude); animation: pulse 1.8s ease-out infinite; }
   @keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--claude) 60%, transparent); } 100% { box-shadow: 0 0 0 7px transparent; } }
@@ -880,12 +1072,15 @@ TEMPLATE = r"""<!DOCTYPE html>
   <div class="toolbar">
     <div class="bar" id="views"></div>
     <span class="kbd-hint" id="kbdhint" title="Keyboard shortcuts"><kbd>⌘K</kbd> search · <kbd>?</kbd> keys</span>
+    <button class="tool-btn next" id="nextbtn" title="Suggest what to do now (N)">✨ What next?</button>
+    <button class="tool-btn" id="reportbtn" title="Download the board as a Markdown report">Export</button>
     <div class="bar filters">
       <div class="seg" id="owners"></div>
       <div id="quickbtn"></div>
       <details class="dd" id="projdd"><summary class="chip" id="projsum">Projects</summary><div class="dd-menu" id="projects"></div></details>
     </div>
   </div>
+  <div id="warn"></div>
   <div id="strip"></div>
   <div id="groups"></div>
   <footer id="foot"></footer>
@@ -894,6 +1089,10 @@ TEMPLATE = r"""<!DOCTYPE html>
     <input id="q" placeholder="Search all tasks…" aria-label="Search all tasks" autocomplete="off">
     <div class="results" id="results"></div>
     <div class="hint">↑ ↓ to choose · Enter to jump to it · Esc to close</div>
+  </div></div>
+  <div class="overlay" id="next" hidden><div class="panel">
+    <div class="nextlist" id="nextlist"></div>
+    <div class="hint">Your best next tasks: late first, then today, your work in progress, soon, and quick ones. Click to jump · Esc to close</div>
   </div></div>
   <div class="overlay" id="help" hidden><div class="panel">
     <div class="keys">
@@ -904,6 +1103,7 @@ TEMPLATE = r"""<!DOCTYPE html>
       <kbd>E</kbd><span>Edit the title</span>
       <kbd>D</kbd><span>Mark done</span>
       <kbd>O</kbd><span>Open the project in Claude</span>
+      <kbd>N</kbd><span>What should I do next?</span>
       <kbd>⌘Z</kbd><span>Undo the last change</span>
       <kbd>?</kbd><span>This help</span>
     </div>
@@ -1027,10 +1227,14 @@ function card(t, opts = {}) {
   const more = [];
   if (extra && !t.done) more.push(`<li>${esc(extra)}</li>`);
   if (t.since) more.push(`<li>Since ${fmt(parse(t.since))} (${-diff(t.since)} days)</li>`);
+  if (t.blocked) more.push(`<li>Blocked by: <b>${esc(t.blockedBy)}</b>${t.blockedByProject && t.blockedByProject !== t.project ? ` (${esc(t.blockedByProject)})` : ""}</li>`);
+  t.checks.forEach(x => more.push(`<li class="check${x.done ? " ok" : ""}">${x.done ? "☑" : "☐"} ${esc(x.text)}</li>`));
   t.notes.forEach(x => more.push(`<li>${esc(x)}</li>`));
   t.links.forEach(u => /^https?:\/\//.test(u) && more.push(`<li><a href="${esc(u)}" target="_blank" rel="noopener">${u.includes("notion") ? "old Notion page" : esc(u)}</a></li>`));
   const stuck = staleDays(t);
   const live = !t.done && t.section === "In Progress";
+  const steps = t.checks.length ? `<span class="flag steps${t.checks.every(x => x.done) ? " all" : ""}" title="Checklist">☑ ${t.checks.filter(x => x.done).length}/${t.checks.length}</span>` : "";
+  if (t.blocked) c.classList.add("blocked");
   // a "Conversation: <claude.ai link>" sub-bullet becomes an "Open conversation" link (opens in the Claude app)
   // only exact claude.ai chat/session paths, rebuilt from the checked path (no query), so a link can't smuggle anything in
   const conv = t.links.map(u => { try { return new URL(u); } catch (e) { return null; } })
@@ -1041,6 +1245,7 @@ function card(t, opts = {}) {
     <div class="meta">${live ? `<span class="live" title="Being worked on now"><i></i>${ownersOf(t).includes("Claude") ? "Claude is on it" : "In progress"}</span>` : ""}${badges(ownersOf(t))}${isQuick(t) ? `<span class="quick" title="Quick: a yes, a pick or a prompt">⚡</span>` : ""}${
       !t.done && !t.due ? `<span class="when add-date" title="Add a date">＋ date</span>` : ""}${
       sched ? `<span class="bell" title="Scheduled for that day">🔔</span>` : ""}${
+      steps}${t.blocked ? `<span class="flag block" title="Waiting for: ${esc(t.blockedBy)}">⛔ blocked</span>` : ""}${
       stuck ? `<span class="flag stale" title="In ${esc(t.section)} for ${stuck} days">${stuck}d in ${t.section === "In Progress" ? "progress" : "waiting"}</span>` : ""}${when ? `<span class="when">${when}</span>` : ""}${
       opts.noProject ? "" : `<span class="proj">${esc(t.project)}</span>`}${
       conv ? `<a class="open conv" href="claude://claude.ai${esc(conv.pathname)}" title="${esc("https://claude.ai" + conv.pathname)}" onclick="event.stopPropagation()">💬 Conversation</a>` : ""}${
@@ -1256,7 +1461,38 @@ async function moveTo(t, to) {
 const searchBox = document.getElementById("search"), q = document.getElementById("q"), results = document.getElementById("results");
 let hits = [], sel = 0;
 function openSearch() { searchBox.hidden = false; q.value = ""; runSearch(); q.focus(); }
-function closeOverlays() { searchBox.hidden = true; document.getElementById("help").hidden = true; }
+function closeOverlays() { searchBox.hidden = true; document.getElementById("help").hidden = true; document.getElementById("next").hidden = true; }
+// ✨ What next: asks the server for your best 3 tasks right now
+async function openNext() {
+  const box = document.getElementById("next"), list = document.getElementById("nextlist");
+  list.innerHTML = `<div class="empty">Thinking…</div>`; box.hidden = false;
+  try {
+    const picks = await (await fetch("/next", { cache: "no-store" })).json();
+    list.innerHTML = picks.length ? "" : `<div class="empty">Nothing for you right now. Enjoy it.</div>`;
+    picks.forEach(pk => {
+      const t = DATA.tasks.find(x => x.project === pk.project && x.line === pk.line);
+      const it = el("div", "nextitem", `<b>${esc(pk.title)}</b><span>${esc(pk.project)} · ${esc(pk.why)}</span>`);
+      it.onclick = () => t ? jumpTo(t) : closeOverlays();
+      list.appendChild(it);
+    });
+  } catch (e) { list.innerHTML = `<div class="empty">Couldn't reach the server.</div>`; }
+}
+document.getElementById("next").onclick = e => { if (e.target.id === "next") closeOverlays(); };
+document.getElementById("nextbtn").onclick = openNext;
+document.getElementById("reportbtn").onclick = async () => {
+  try {
+    const md = await (await fetch("/report", { cache: "no-store" })).text();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([md], { type: "text/markdown" }));
+    a.download = `hive-report-${new Date().toISOString().slice(0, 10)}.md`; a.click();
+    toast("Report downloaded.");
+  } catch (e) { toast("Couldn't reach the server."); }
+};
+// lines Hive couldn't read, so nothing silently disappears from the board
+if (DATA.warnings.length) {
+  document.getElementById("warn").innerHTML = `<details class="warnbar"><summary>⚠ ${DATA.warnings.length} line${DATA.warnings.length > 1 ? "s" : ""} in your TASKS.md files can't be shown</summary><ul>${
+    DATA.warnings.map(w => `<li>${esc(w.project)}, line ${w.line}: ${esc(w.why)}<br><code>${esc(w.text)}</code></li>`).join("")}</ul></details>`;
+}
 function runSearch() {
   const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
   hits = DATA.tasks.filter(t => { const h = `${t.title} ${t.rest} ${t.project} ${t.notes.join(" ")}`.toLowerCase(); return words.every(w => h.includes(w)); })
@@ -1307,6 +1543,7 @@ document.addEventListener("keydown", e => {
   const k = e.key;
   if (k === "/") { e.preventDefault(); openSearch(); }
   else if (k === "?") { document.getElementById("help").hidden = false; }
+  else if (k === "n") { openNext(); }
   else if (k === "j" || k === "k") {
     if (!cards.length) return;
     let i = cur ? cards.indexOf(cur) : -1;
