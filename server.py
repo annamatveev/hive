@@ -1945,8 +1945,12 @@ TEMPLATE = r"""<!DOCTYPE html>
   .lane-cell { background: var(--col); border: 1px solid var(--line); border-radius: 10px; padding: 6px 6px 0; min-height: 56px; }
   .lane-cell .empty { padding: 10px 4px; }
   .lane-cell.folded { display:flex; align-items:flex-start; justify-content:center; color: var(--faint); font-size: 12px; cursor: pointer; padding-top: 10px; }
-  .lane-tog { border: 0; background: none; color: var(--faint); cursor: pointer; font-size: 12px; width: 18px; padding: 0; margin-right: 2px; }
-  .lane-tog:hover { color: var(--ink); }
+  .lane-tog { border: 1px solid var(--line2); background: var(--col); color: var(--soft); cursor: pointer; width: 24px; height: 24px; border-radius: 6px;
+    display: inline-grid; place-items: center; padding: 0; margin-right: 8px; vertical-align: middle; }
+  .lane-tog svg { width: 12px; height: 12px; transition: transform .15s; }
+  .lane-name.shut .lane-tog svg { transform: rotate(-90deg); }
+  .lane-tog:hover { color: var(--ink); border-color: var(--soft); }
+  .lane-name > div { cursor: pointer; }
   .lane-name.shut { padding-top: 6px; padding-bottom: 6px; }
   .lane-cell.shut { min-height: 0; padding: 6px 10px; font-size: 12px; color: var(--faint); cursor: pointer; }
   .lane-name .open { font-weight: 500; display: inline-block; margin-top: 4px; }
@@ -2403,8 +2407,9 @@ function render() {
     });
     DATA.projects.filter(pr => state.projects.has(pr.name)).forEach(pr => {
       const shut = state.collapsed.has(pr.name);
-      const ln = el("div", "lane-name" + (shut ? " shut" : ""), `<div><button class="lane-tog" type="button" aria-label="${shut ? "Expand" : "Collapse"} ${esc(pr.name)}" aria-expanded="${!shut}">${shut ? "▸" : "▾"}</button><span class="dot" style="background:${pr.colour}"></span>${esc(pr.name)}${shut ? "" : `<br>${openBtn(pr.name)}`}</div>`);
-      ln.querySelector(".lane-tog").onclick = () => { shut ? state.collapsed.delete(pr.name) : state.collapsed.add(pr.name); render(); };
+      const ln = el("div", "lane-name" + (shut ? " shut" : ""), `<div><button class="lane-tog" type="button" aria-label="${shut ? "Expand" : "Collapse"} ${esc(pr.name)}" aria-expanded="${!shut}"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button><span class="dot" style="background:${pr.colour}"></span>${esc(pr.name)}${shut ? "" : `<br>${openBtn(pr.name)}`}</div>`);
+      // the arrow, or anywhere on the project name (not its Open link), folds or opens the row
+      ln.querySelector("div").onclick = e => { if (e.target.closest("a")) return; shut ? state.collapsed.delete(pr.name) : state.collapsed.add(pr.name); render(); };
       box.appendChild(ln);
       shown.forEach(([n, all, , section]) => {
         const list = all.filter(t => t.project === pr.name);
