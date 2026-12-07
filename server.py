@@ -1026,17 +1026,24 @@ def session_list():
         if not proj or not v.get("first"):
             continue
         age, state = now - v.get("at", 0), v.get("state", "")
-        # live while working (up to 2 hours), or for 5 minutes after Claude's last reply; ended sessions go straight to Done
-        active = (state == "working" and age < 7200) or (state == "idle" and age < 300) or (not state and age < 600)
+        # three states: working (Claude is running), waiting (Claude replied, the session is still open: your turn),
+        # done (the session was closed, or nothing happened for 24 hours)
+        if state == "ended" or age >= 86400:
+            kind = "done"
+        elif (state == "working" and age < 7200) or (not state and age < 600):
+            kind = "working"
+        else:
+            kind = "waiting"
+        active = kind != "done"
         out.append({"project": proj, "first": v["first"], "ago": int((now - v.get("at", now)) // 60), "sid": sid,
-                    "link": v.get("link") or "", "state": state,
+                    "link": v.get("link") or "", "state": state, "kind": kind,
                     "active": active,
                     "ended": datetime.datetime.fromtimestamp(v.get("at", now)).strftime("%Y-%m-%d")})
     have = {x["project"] for x in out if x["active"]}
     for n, f in folders:  # sessions the hook saw before it saved first messages: a plain row
         la = _last_active(f) or _last_active_by_name(pathlib.Path(f).name)
         if n not in have and la and now - la < 600:
-            out.append({"project": n, "first": "Claude session", "ago": int((now - la) // 60), "active": True,
+            out.append({"project": n, "first": "Claude session", "ago": int((now - la) // 60), "active": True, "kind": "working",
                         "ended": datetime.date.today().isoformat()})
     out.sort(key=lambda x: x["ago"])
     return out
@@ -1763,6 +1770,9 @@ TEMPLATE = r"""<!DOCTYPE html>
   .sess-go { margin-left: 8px; height: 24px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--line2); background: var(--col); color: var(--ink);
     font: 600 11.5px inherit; font-family: inherit; text-decoration: none; display: inline-flex; align-items: center; cursor: pointer; flex: none; }
   .sess-go:hover { border-color: var(--claude); color: var(--claude); }
+  .sess.waiting { border-color: color-mix(in srgb, var(--honey) 60%, var(--line)); }
+  .sess-m.turn { color: var(--accent); }
+  .strip-row .sess { flex: 0 0 var(--cardw); width: var(--cardw); margin: 0; }
   .sess.quiet { border-style: solid; border-color: var(--line); }
   .sess.quiet .sess-t { color: var(--soft); } .sess.quiet .sess-m { color: var(--faint); }
   .live { display:inline-flex; align-items:center; gap: 5px; font-size: 11px; font-weight: 600; color: var(--claude); white-space: nowrap; }
@@ -2305,13 +2315,13 @@ function dateGroups(list) {
 // Active split into date groups with small headers (Asana-style); other columns are a plain list
 // a slim "session active" line at the top of In progress, for projects where a Claude session is working
 // right now but hasn't put up its own card yet
-function sessionChips(box, list, project, done) {
+function sessionChips(box, list, project, done, onlyWaiting) {
   // active sessions (In progress) or ones that went quiet in the last 7 days (Done), labeled by their first message
-  (DATA.sessions || []).filter(x => x.active === !done && (!project || x.project === project)
+  (DATA.sessions || []).filter(x => x.active === !done && (!project || x.project === project) && (!onlyWaiting || x.kind === "waiting")
       && (done || !list.some(t => t.project === x.project && /#live\b/.test(t.rest))))
     .slice(0, done ? 5 : 3)
-    .forEach(x => box.appendChild(el("div", "sess" + (done ? " quiet" : ""),
-      `<div class="sess-t">${esc(x.first)}</div><div class="sess-m">${done ? "" : "<i></i>"}<span>${done ? "Session ended" : "Live session"}</span><span class="muted">${
+    .forEach(x => box.appendChild(el("div", "sess" + (done ? " quiet" : x.kind === "waiting" ? " waiting" : ""),
+      `<div class="sess-t">${esc(x.first)}</div><div class="sess-m${x.kind === "waiting" ? " turn" : ""}">${done || x.kind === "waiting" ? "" : "<i></i>"}<span>${done ? "Session ended" : x.kind === "waiting" ? "Your turn" : "Claude is working"}</span><span class="muted">${
       project ? "" : esc(x.project) + " · "}${done ? (x.ago < 1440 ? "today" : fmt(parse(x.ended))) : x.ago ? `${x.ago} min ago` : "now"}</span>${sessionBtn(x, done)}</div>`)));
   box.querySelectorAll(".sess-go[data-sid]").forEach(b => b.onclick = async () => {
     try {
@@ -2461,7 +2471,9 @@ function renderStrip(dg, open) {
     dg["Today"].length ? ` <span class="tag ok">${dg["Today"].length} due today</span>` : ""}${quick.length ? ` <span class="tag acc">⚡ ${quick.length} quick</span>` : ""}`));
   const row = el("div", "strip-row");
   [...urgent, ...quick].forEach(t => row.appendChild(card(t, { strip: true })));
-  if (!urgent.length && !quick.length) s.appendChild(el("div", "strip-empty", "Nothing due today and no quick ones. Nice."));
+  const waiting = (DATA.sessions || []).filter(x => x.kind === "waiting" && state.projects.has(x.project));
+  if (waiting.length) { sessionChips(row, [], null, false, true); }
+  if (!urgent.length && !quick.length && !waiting.length) s.appendChild(el("div", "strip-empty", "Nothing due today and no quick ones. Nice."));
   else s.appendChild(row);
   box.appendChild(s);
 }

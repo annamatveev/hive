@@ -38,8 +38,9 @@ with one click. It runs on your own computer and reads plain files, so nothing l
   the next session picks up from there.
 - Old finished tasks move to `TASKS-done.md` instead of being deleted; ⌘K and the "All done" view search them.
 - **Live work shows up by itself:** a Claude session working in a project shows in In progress right away,
-  labeled with your first message, and moves to Done a few minutes after it finishes (Open jumps into project
-  threads, Resume reopens ended sessions in Terminal). When it starts real work it puts its own card there
+  labeled with your first message: "Claude is working", then "Your turn" once it replied (also on the Today strip),
+  then Done when the session closes or after a quiet day (Open jumps into project threads, Resume reopens ended
+  sessions in Terminal). When it starts real work it puts its own card there
   (marked `#live`) and keeps its open steps as a checklist. If the session goes quiet for 6 hours with steps
   left, Hive turns the card into a "Complete: …" to-do, so nothing is forgotten. A small plugin hook records
   only when each folder's session was last active.
