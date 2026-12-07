@@ -664,6 +664,102 @@ def edit_task(project, line, raw, title=None, due=None):
     return f"Saved \"{old_title}\""
 
 
+# --- Background runs: Claude works on a Claude-owned task by itself (opt-in, asked each time) ---------
+# Settings in ~/.hive/settings.json: {"backgroundRuns": true}. Runs use `claude -p` in the project's folder
+# with file edits allowed but no shell commands, and are recorded in ~/.hive/runs.json.
+SETTINGS_FILE = DATA / "settings.json"
+RUNS_FILE = DATA / "runs.json"
+RUNS_LOCK = threading.Lock()
+RUN_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "TodoWrite"]  # no Bash, no web
+
+
+def settings():
+    try:
+        return json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _runs():
+    try:
+        return json.loads(RUNS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_runs(r):
+    RUNS_FILE.write_text(json.dumps(r, indent=1), encoding="utf-8")
+
+
+def _claude_bin():
+    import shutil
+    for c in (os.environ.get("HIVE_CLAUDE_BIN"), shutil.which("claude"), str(pathlib.Path.home() / ".local/bin/claude")):
+        if c and pathlib.Path(c).exists():
+            return c
+    return None
+
+
+def start_run(project, line, raw):
+    """Start Claude in the background on one Claude-owned task. Returns a short message."""
+    if not settings().get("backgroundRuns"):
+        raise ValueError("Background runs are off. Turn them on in ~/.hive/settings.json: {\"backgroundRuns\": true}")
+    path = next((p for n, _, p in files() if n == project), None)
+    if path is None or not path.exists():
+        raise ValueError(f"no TASKS.md for {project!r}")
+    _, lines, line = _locate(path, line, raw)
+    t = next((x for x in parse_file(project, "", path, datetime.date.today()) if x["line"] == line), None)
+    if not t or t["owner"] != "Claude":
+        raise ValueError("Background runs are only for tasks owned by Claude alone.")
+    key = f"{project}|{t['title']}"
+    with RUNS_LOCK:
+        runs = _runs()
+        if runs.get(key, {}).get("status") == "running":
+            raise LookupError("Claude is already working on this task.")
+    exe = _claude_bin()
+    if not exe:
+        raise ValueError("Couldn't find the claude command on this computer.")
+    notes = "\n".join(t["sub"])
+    prompt = (f'Work on this task from TASKS.md in this folder: "{t["title"]}".\n'
+              f"Its line and notes:\n{raw}\n{notes}\n\n"
+              "You're running in the background with no one watching: you can read and edit files, but not run "
+              "shell commands, and don't publish, send or spend anything. The task is already in ## In Progress. "
+              "When it's finished, mark it done the TASKS.md way (- [x] ~~Task~~ (date), a one-line result, moved "
+              "to ## Done). If you can't finish, leave a one-line pause note under it (Paused <date>: did …; left: …) "
+              "and leave it in In Progress.")
+    log = DATA / "runs" / f"{int(time.time())}.json"
+    log.parent.mkdir(exist_ok=True)
+    import subprocess
+    out = open(log, "w", encoding="utf-8")
+    proc = subprocess.Popen([exe, "-p", prompt, "--output-format", "json", "--permission-mode", "acceptEdits",
+                             "--allowedTools", *RUN_TOOLS], cwd=str(path.parent), stdout=out,
+                            stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+    with RUNS_LOCK:
+        runs = _runs()
+        runs[key] = {"project": project, "title": t["title"], "pid": proc.pid, "status": "running",
+                     "started": datetime.datetime.now().isoformat(timespec="minutes"), "log": str(log)}
+        _save_runs(runs)
+
+    def wait():
+        code = proc.wait()
+        out.close()
+        sid, result = None, ""
+        try:
+            data = json.loads(log.read_text(encoding="utf-8"))
+            sid, result = data.get("session_id"), str(data.get("result") or "")[:300]
+            failed = code != 0 or data.get("is_error")
+        except (OSError, ValueError):
+            failed = True
+            result = log.read_text(encoding="utf-8", errors="replace")[-300:] if log.exists() else ""
+        with RUNS_LOCK:
+            runs = _runs()
+            runs[key].update(status="failed" if failed else "finished", session=sid, result=result,
+                             ended=datetime.datetime.now().isoformat(timespec="minutes"))
+            _save_runs(runs)
+
+    threading.Thread(target=wait, daemon=True).start()
+    return f"Claude started working on \"{t['title']}\" in the background"
+
+
 SEEN_FILE = DATA / "seen.json"  # first day each task was seen in its column, for the "stale" flag
 
 
@@ -865,6 +961,7 @@ def version():
     h.update(datetime.date.today().isoformat().encode())
     h.update(f"{SELF.stat().st_mtime_ns};".encode())  # code edits also reload the page
     h.update(f"{_CONFIG.stat().st_mtime_ns if _CONFIG.exists() else 0};".encode())
+    h.update(f"{RUNS_FILE.stat().st_mtime_ns if RUNS_FILE.exists() else 0};".encode())
     return h.hexdigest()[:12]
 
 
@@ -906,6 +1003,8 @@ def render():
         "missing": missing,
         "owners": OWNERS,
         "warnings": warnings,
+        "runs": {k: {x: v[x] for x in ("status", "started", "ended", "session", "result") if x in v} for k, v in _runs().items()},
+        "backgroundRuns": bool(settings().get("backgroundRuns")),
         "next": [{"project": t["project"], "line": t["line"], "title": t["title"], "why": why} for t, why in next_tasks()],
         "tasks": tasks,
     }
@@ -953,13 +1052,15 @@ class Handler(BaseHTTPRequestHandler):
         ok_origins = {f"http://localhost:{port}", f"http://127.0.0.1:{port}"}
         if host not in ("localhost", "127.0.0.1") or origin not in ok_origins \
                 or not (self.headers.get("Content-Type") or "").startswith("application/json") \
-                or self.path not in ("/move", "/undo", "/add", "/edit", "/update"):
+                or self.path not in ("/move", "/undo", "/add", "/edit", "/update", "/run"):
             self.send_error(403)
             return
         try:
             req = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 100_000)) or b"{}")
             if self.path == "/undo":
                 msg = undo_last()
+            elif self.path == "/run":
+                msg = start_run(str(req["project"]), int(req["line"]), str(req["raw"]))
             elif self.path == "/update":
                 msg = update_task(str(req["project"]), int(req["line"]), str(req["raw"]), req.get("fields") or {})
             elif self.path == "/edit":
@@ -1332,6 +1433,14 @@ TEMPLATE = r"""<!DOCTYPE html>
   .task[draggable="true"] { cursor: grab; }
   .task.dragging { opacity: .35; }
   .drop { outline: 2px dashed var(--accent); outline-offset: -3px; background: var(--accent-soft); }
+  #askbar { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 25; display: flex; align-items: center; gap: 10px;
+    max-width: min(760px, 94vw); background: var(--surface); border: 1px solid var(--line2); border-radius: 12px; padding: 10px 12px 10px 16px;
+    box-shadow: 0 12px 32px rgba(0,0,0,.28); font-size: 13px; color: var(--soft); }
+  #askbar[hidden] { display: none; }
+  #askbar b { color: var(--ink); }
+  .ask-btn { flex: none; height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line2); background: var(--col); color: var(--ink);
+    font: 600 12.5px inherit; font-family: inherit; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; white-space: nowrap; }
+  .ask-btn.primary { background: var(--honey); border-color: color-mix(in srgb, var(--honey) 70%, #000); color: #2b1d03; }
   #toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 9px 16px; border-radius: 8px; font-size: 13px; display: none; box-shadow: var(--shadow-up); z-index: 10; }
   @media (max-width: 760px) { .addbox { flex-wrap: wrap; } .stats { width: 100%; } .stat { flex: 1; } }
 </style>
@@ -1364,6 +1473,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   <div id="groups"></div>
   <footer id="foot"></footer>
   <div id="toast"></div>
+  <div id="askbar" hidden></div>
   <div class="overlay" id="search" hidden><div class="panel">
     <input id="q" placeholder="Search all tasks…" aria-label="Search all tasks" autocomplete="off">
     <div class="search-opts"><label><input type="checkbox" id="qdone" checked> Include done tasks (all of them, old ones too)</label></div>
@@ -1529,6 +1639,7 @@ function ownersOf(t) { return (t.owner || "").split(/\s*\+\s*/).filter(Boolean);
 function card(t, opts = {}) {
   const c = el("div", "task");
   if (!opts.modal) { c.tabIndex = 0; c.dataset.i = DATA.tasks.indexOf(t); }
+  const run = (DATA.runs || {})[`${t.project}|${t.title}`];
   const n = t.due ? diff(t.due) : null;
   if (t.done) c.classList.add("done");
   if (n !== null && n < 0 && !t.done) c.classList.add("over");
@@ -1543,6 +1654,8 @@ function card(t, opts = {}) {
   if (t.blocked) more.push(`<li>Blocked by: <b>${esc(t.blockedBy)}</b>${t.blockedByProject && t.blockedByProject !== t.project ? ` (${esc(t.blockedByProject)})` : ""}</li>`);
   t.checks.forEach(x => more.push(`<li class="check${x.done ? " ok" : ""}">${x.done ? "☑" : "☐"} ${esc(x.text)}</li>`));
   const mdNotes = noteLines(t);
+  if (run && run.status !== "running") more.push(`<li>Background run ${run.status}${run.ended ? ` ${esc(run.ended.replace("T", " "))}` : ""}${
+    run.session ? ` · resume it in a terminal with <code>claude --resume ${esc(run.session)}</code>` : ""}${run.result ? `<br>${esc(run.result)}` : ""}</li>`);
   mdNotes.forEach(x => more.push(`<li${/^paused\b/i.test(x) ? ' class="pausenote"' : ""}>${mdInline(x)}</li>`));
   const stuck = staleDays(t);
   const live = !t.done && t.section === "In Progress";
@@ -1567,7 +1680,8 @@ function card(t, opts = {}) {
   const longer = restItems.length > 0 || previewText.length > 70;
   c.innerHTML = `<div class="title">${esc(t.title)}</div>${
     previewText ? `<div class="preview">${mdInline(previewText)}</div>` : ""}<ul class="details"${opts.modal ? "" : " hidden"}>${restItems.join("")}</ul>
-    <div class="meta">${live ? `<span class="live" title="Being worked on now"><i></i>${ownersOf(t).includes("Claude") ? "Claude is on it" : "In progress"}</span>` : ""}${badges(ownersOf(t))}${isQuick(t) ? `<span class="quick" title="Quick: a yes, a pick or a prompt">⚡</span>` : ""}${
+    <div class="meta">${live ? `<span class="live" title="Being worked on now"><i></i>${run && run.status === "running" ? "Claude is working (background)" : ownersOf(t).includes("Claude") ? "Claude is on it" : "In progress"}</span>` : ""}${
+      run && run.status !== "running" ? `<span class="flag ${run.status === "failed" ? "block" : "steps all"}">${run.status === "failed" ? "run failed" : "run finished"}</span>` : ""}${badges(ownersOf(t))}${isQuick(t) ? `<span class="quick" title="Quick: a yes, a pick or a prompt">⚡</span>` : ""}${
       !t.done && !t.due ? `<span class="when add-date" title="Add date" aria-label="Add date"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2" y="3" width="12" height="11" rx="2"/><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3"/></svg></span>` : ""}${
       sched ? `<span class="bell" title="Scheduled for that day">🔔</span>` : ""}${
       steps}${pause ? `<span class="flag paused" title="${esc(pause)}">⏸ paused</span>` : ""}${t.blocked ? `<span class="flag block" title="Waiting for: ${esc(t.blockedBy)}">⛔ blocked</span>` : ""}${
@@ -1997,9 +2111,44 @@ async function moveTo(t, to) {
     const r = await fetch("/move", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ project: t.project, line: t.line, raw: t.raw, to }) });
     const msg = await r.text();
-    if (r.ok) { sessionStorage.setItem("toast", `${msg}. Press ${UNDO_KEY} to undo.`); location.reload(); }
+    if (r.ok) {
+      sessionStorage.setItem("toast", `${msg}. Press ${UNDO_KEY} to undo.`);
+      if (to === "In Progress") sessionStorage.setItem("afterMove", JSON.stringify({ project: t.project, title: t.title }));
+      location.reload();
+    }
     else { toast(msg); if (r.status === 409) setTimeout(() => location.reload(), 1500); }
   } catch (e) { toast("Couldn't reach the server."); }
+}
+// After a card lands in In Progress: offer to start work. Claude's own tasks can run in the background
+// (if switched on); everything else gets a Claude session with the task typed in, ready to send.
+function offerPickup() {
+  const raw = sessionStorage.getItem("afterMove");
+  if (!raw) return;
+  sessionStorage.removeItem("afterMove");
+  const a = JSON.parse(raw);
+  const t = DATA.tasks.find(x => x.project === a.project && x.title === a.title && x.section === "In Progress");
+  if (!t) return;
+  const bar = document.getElementById("askbar");
+  const prompt = `Let's work on this task from TASKS.md: "${t.title}"`;
+  const sessionLink = `<a class="ask-btn" href="${claudeLink(t.project, prompt)}">Open a session</a>`;
+  if (t.owner === "Claude" && DATA.backgroundRuns) {
+    bar.innerHTML = `<span>Let Claude work on <b>${esc(t.title)}</b> in the background? It can edit files in ${esc(t.project)}, but not run commands.</span>
+      <button class="ask-btn primary" id="ask-run">Run in background</button>${sessionLink}<button class="ask-btn" id="ask-no">Not now</button>`;
+    bar.querySelector("#ask-run").onclick = async () => {
+      bar.hidden = true;
+      try {
+        const r = await fetch("/run", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ project: t.project, line: t.line, raw: t.raw }) });
+        toast(await r.text());
+      } catch (e) { toast("Couldn't reach the server."); }
+    };
+  } else {
+    bar.innerHTML = `<span>Start a Claude session on <b>${esc(t.title)}</b>? It opens with the task typed in, ready to send.</span>
+      ${sessionLink.replace("ask-btn", "ask-btn primary").replace("Open a session", "Start session")}<button class="ask-btn" id="ask-no">Not now</button>`;
+  }
+  bar.querySelectorAll("a.ask-btn").forEach(x => x.addEventListener("click", () => { bar.hidden = true; }));
+  bar.querySelector("#ask-no").onclick = () => { bar.hidden = true; };
+  bar.hidden = false;
 }
 // ⌘K search across every task (filters ignored), Enter jumps to the card
 const searchBox = document.getElementById("search"), q = document.getElementById("q"), results = document.getElementById("results");
@@ -2129,6 +2278,7 @@ document.getElementById("sub").textContent =
   `${today.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })} · live from TASKS.md · drag cards to move them, ${UNDO_KEY} to undo`;
 document.getElementById("foot").textContent = DATA.missing.length ? `No TASKS.md yet: ${DATA.missing.join(", ")}.` : "";
 render();
+offerPickup();
 setInterval(async () => {
   try {
     const r = await fetch("/version", { cache: "no-store" });

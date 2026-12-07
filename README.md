@@ -34,6 +34,10 @@ with one click. It runs on your own computer and reads plain files, so nothing l
 - Pause notes: when Claude stops mid-task it leaves a one-line note (done, decided, left); the card shows ⏸ and
   the next session picks up from there.
 - Old finished tasks move to `TASKS-done.md` instead of being deleted; ⌘K and the "All done" view search them.
+- Drop a card into **In progress** and Hive offers to start work: your tasks open a Claude session with the
+  task typed in, ready to send. Claude's own tasks can run **in the background** (opt-in: put
+  `{"backgroundRuns": true}` in `~/.hive/settings.json`). Hive asks each time, Claude may read and edit files in
+  that project but not run commands, and the card shows the result with a `claude --resume` link.
 - `/hive today` gives the same in chat: what to start with, then today's overview; `/hive demo` opens a sample board to try it safely.
 - Refreshes by itself when any `TASKS.md` changes. Standard library Python only, listens on this
   computer only (127.0.0.1), no accounts, nothing leaves your computer.
