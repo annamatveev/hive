@@ -949,6 +949,8 @@ def touch(stdin_text):
             ses = {}
         cur = ses.get(sid) or {"cwd": cwd, "started": time.time(), "first": ""}
         cur["at"] = time.time()
+        # working while Claude handles a message; idle once it has replied; ended when the session closes
+        cur["state"] = {"UserPromptSubmit": "working", "Stop": "idle", "SessionEnd": "ended"}.get(event, cur.get("state", ""))
         cur["cwds"] = list(dict.fromkeys((cur.get("cwds") or [cur.get("cwd", cwd)]) + [cwd]))[-12:]  # every folder it worked in
         pr = str(info.get("prompt") or "")
         pm, tm = re.search(r'<project id="(chan_[A-Za-z0-9]+)"', pr), re.search(r'<thread ts="(cmsg_[A-Za-z0-9]+)"', pr)
@@ -1022,14 +1024,17 @@ def session_list():
         proj = _project_for(v.get("cwds") or [str(v.get("cwd") or "")], folders)
         if not proj or not v.get("first"):
             continue
+        age, state = now - v.get("at", 0), v.get("state", "")
+        # live while working (up to 2 hours), or for 5 minutes after Claude's last reply; ended sessions go straight to Done
+        active = (state == "working" and age < 7200) or (state == "idle" and age < 300) or (not state and age < 600)
         out.append({"project": proj, "first": v["first"], "ago": int((now - v.get("at", now)) // 60), "sid": sid,
-                    "link": v.get("link") or "",
-                    "active": now - v.get("at", 0) < 1200,
+                    "link": v.get("link") or "", "state": state,
+                    "active": active,
                     "ended": datetime.datetime.fromtimestamp(v.get("at", now)).strftime("%Y-%m-%d")})
     have = {x["project"] for x in out if x["active"]}
     for n, f in folders:  # sessions the hook saw before it saved first messages: a plain row
         la = _last_active(f) or _last_active_by_name(pathlib.Path(f).name)
-        if n not in have and la and now - la < 1200:
+        if n not in have and la and now - la < 600:
             out.append({"project": n, "first": "Claude session", "ago": int((now - la) // 60), "active": True,
                         "ended": datetime.date.today().isoformat()})
     out.sort(key=lambda x: x["ago"])
