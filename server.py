@@ -955,6 +955,8 @@ def touch(stdin_text):
         if event == "Stop":  # does Claude's last reply need you (a question, a decision, a step for you)?
             cur["needsYou"] = _reply_needs_you(str(info.get("transcript_path") or ""))
         cur["cwds"] = list(dict.fromkeys((cur.get("cwds") or [cur.get("cwd", cwd)]) + [cwd]))[-12:]  # every folder it worked in
+        if info.get("transcript_path"):
+            cur["transcript"] = str(info["transcript_path"])
         pr = str(info.get("prompt") or "")
         pm, tm = re.search(r'<project id="(chan_[A-Za-z0-9]+)"', pr), re.search(r'<thread ts="(cmsg_[A-Za-z0-9]+)"', pr)
         if pm and tm and not cur.get("link"):  # a thread in a Claude project: its address, for the board's Open button
@@ -1060,6 +1062,33 @@ def _project_for(cwds, folders):
     return None
 
 
+_guess = {}  # session id -> (time, project) from the files it touched
+
+
+def _project_from_transcript(sid, v, folders):
+    """For a session started in a parent folder (like ~/projects) that works on files by full path: which
+    project's files does it read and edit most? Looked up from its transcript, cached for 2 minutes."""
+    hit = _guess.get(sid)
+    if hit and time.time() - hit[0] < 120:
+        return hit[1]
+    path = v.get("transcript") or next(iter(pathlib.Path.home().glob(f".claude/projects/*/{sid}.jsonl")), None)
+    counts = {}
+    try:
+        pth = pathlib.Path(path)
+        with open(pth, "rb") as fh:
+            fh.seek(max(0, pth.stat().st_size - 2_000_000))
+            tail = fh.read().decode("utf-8", "replace")
+        for n, f in folders:
+            c = tail.count(f + "/") + tail.count(f.replace(str(pathlib.Path.home()), "~") + "/")
+            if c:
+                counts[n] = c
+    except (OSError, TypeError):
+        pass
+    best = max(counts, key=counts.get) if counts else None
+    _guess[sid] = (time.time(), best)
+    return best
+
+
 def session_list():
     """Claude sessions per project from the hook: active ones (last 20 minutes) go in In progress, quiet ones
     from the last 7 days in Done. Shown on the board only; nothing is written to TASKS.md."""
@@ -1071,6 +1100,8 @@ def session_list():
     folders = [(n, str(pth.parent)) for n, _, pth in files()]
     for sid, v in ses.items():
         proj = _project_for(v.get("cwds") or [str(v.get("cwd") or "")], folders)
+        if not proj and now - v.get("at", 0) < 86400:
+            proj = _project_from_transcript(sid, v, folders)
         if not proj or not v.get("first"):
             continue
         age, state = now - v.get("at", 0), v.get("state", "")
