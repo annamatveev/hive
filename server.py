@@ -1390,7 +1390,7 @@ TEMPLATE = r"""<!DOCTYPE html>
     --bg:#f7f7f8; --surface:#ffffff; --col:#f1f1f3; --ink:#18181b; --soft:#5f5f6b; --faint:#9a9aa5; --line:#e4e4e8; --line2:#d6d6dc;
     --accent:#c27d0e; --accent-soft:#fdf3dc; --honey:#f0b429; --warn:#d33a2c; --warn-soft:#fdeceb; --ok:#1f8a55; --ok-soft:#e7f6ee;
     --amber:#c27c0e; --slate:#7b8494; --anna:#d6336c; --claude:#d97757;
-    --shadow: 0 1px 2px rgba(16,16,24,.05); --shadow-up: 0 4px 14px rgba(16,16,24,.10); --r: 8px; --cardw: 280px;  /* every card, everywhere */
+    --shadow: 0 1px 2px rgba(16,16,24,.05); --shadow-up: 0 4px 14px rgba(16,16,24,.10); --r: 8px; --cardw: 320px;  /* every card, everywhere */
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -1558,6 +1558,19 @@ TEMPLATE = r"""<!DOCTYPE html>
   .open.work { margin-left: auto; padding: 2px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--soft); font-size: 11.5px; font-weight: 600; }
   .open.work:hover { background: var(--honey); border-color: var(--honey); color: #2b1d03; }
   /* sits in the card's bottom-right corner, over the meta row, so the card never grows on hover */
+  /* card tools: a small icon bar in the top-right corner, on hover; the title makes room only then */
+  .tools { position: absolute; top: 7px; right: 7px; display: flex; gap: 1px; padding: 2px; border-radius: 8px; background: var(--surface);
+    border: 1px solid var(--line2); box-shadow: 0 4px 12px rgba(0,0,0,.25); opacity: 0; pointer-events: none; transition: opacity .12s; z-index: 2; }
+  .task:hover .tools, .task:focus-within .tools { opacity: 1; pointer-events: auto; }
+  .task:hover .title, .task:focus-within .title { padding-right: 92px; }
+  .tb { position: relative; width: 28px; height: 28px; border-radius: 6px; display: grid; place-items: center; color: var(--soft); text-decoration: none; user-select: none; }
+  .tb svg { width: 15px; height: 15px; }
+  .tb:hover { background: var(--col); color: var(--ink); }
+  .tb.resolve:hover { color: var(--ok); background: var(--ok-soft); }
+  .tb.chat, .tb.go { color: var(--accent); }
+  .tb::after { content: attr(data-tip); position: absolute; top: calc(100% + 6px); right: 0; background: var(--ink); color: var(--bg); font-size: 11px; font-weight: 600;
+    padding: 3px 7px; border-radius: 5px; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity .1s .35s; }
+  .tb:hover::after { opacity: 1; }
   /* hover buttons: their space is kept (they wrap to their own line when the row is full), so nothing jumps or overlaps */
   .meta { flex-wrap: wrap !important; row-gap: 6px; }
   .acts { margin-left: auto; display: inline-flex; gap: 6px; opacity: 0; transition: opacity .12s; flex: none; }
@@ -1781,6 +1794,10 @@ function projectLink(project, prompt) {
   const base = linkOf[project].replace(/^https:\/\/claude\.ai\//, "claude://claude.ai/");
   return prompt ? `${base}?q=${encodeURIComponent(prompt)}` : base;
 }
+function projBtn(t) {
+  const href = linkOf[t.project] ? projectLink(t.project) : claudeLink(t.project, `Let's work on this task from TASKS.md: "${t.title}"`);
+  return `<a class="tb go" href="${esc(href)}" data-tip="Open ${esc(t.project)}" aria-label="Open the ${esc(t.project)} project in Claude" onclick="event.stopPropagation()"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 11 11 5M6 5h5v5"/></svg></a>`;
+}
 function openBtn(project, prompt, label, cls = "") {
   if (!prompt && linkOf[project])  // the project's own place in Claude, when projects.json has its link
     return `<a class="open ${cls}" href="${esc(projectLink(project))}" ${/\bact\b/.test(cls) ? "aria-label" : "title"}="Open the ${esc(project)} project in Claude" onclick="event.stopPropagation()">${label || "Open project"} ↗</a>`;
@@ -1936,14 +1953,15 @@ function card(t, opts = {}) {
     previewText ? `<div class="preview">${mdInline(previewText)}</div>` : ""}<ul class="details"${opts.modal ? "" : " hidden"}>${restItems.join("")}</ul>
     <div class="meta">${live ? `<span class="live" title="Being worked on now"><i></i>${run && run.status === "running" ? "Claude is working (background)" : /#live\b/.test(t.rest) ? "Live in a session" : ownersOf(t).includes("Claude") ? "Claude is on it" : "In progress"}</span>` : ""}${
       run && run.status !== "running" ? `<span class="flag ${run.status === "failed" ? "block" : "steps all"}">${run.status === "failed" ? "run failed" : "run finished"}</span>` : ""}${badges(ownersOf(t))}${isQuick(t) ? `<span class="quick" title="Quick: a yes, a pick or a prompt">⚡</span>` : ""}${
-      !t.done && !t.due ? `<span class="when add-date" title="Add date" aria-label="Add date"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2" y="3" width="12" height="11" rx="2"/><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3"/></svg></span>` : ""}${
+      false ? `<span class="when add-date" title="Add date" aria-label="Add date"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2" y="3" width="12" height="11" rx="2"/><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3"/></svg></span>` : ""}${
       sched ? `<span class="bell" title="Scheduled for that day">🔔</span>` : ""}${
       steps}${pause ? `<span class="flag paused" title="${esc(pause)}">⏸ paused</span>` : ""}${t.blocked ? `<span class="flag block" title="Waiting for: ${esc(t.blockedBy)}">⛔ blocked</span>` : ""}${
       stuck ? `<span class="flag stale" title="In ${esc(t.section)} for ${stuck} days">${stuck}d in ${t.section === "In Progress" ? "progress" : "waiting"}</span>` : ""}${when ? `<span class="when">${when}</span>` : ""}${
       opts.noProject ? "" : `<span class="proj">${esc(t.project)}</span>`}${
-      opts.modal ? "" : `<span class="acts">${t.done || t.archived ? "" : `<a href="#" role="button" class="act resolve" aria-label="Resolve: mark done"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3L13 4.5"/></svg></a>`}${t.archived ? "" : `<a href="#" role="button" class="act expand" aria-label="See and edit everything">Details<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/></svg></a>`}${
-      conv ? `<a class="act primary" href="${esc(conv.href)}" aria-label="Open the agent conversation about this task" onclick="event.stopPropagation()"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>Chat</a>`
-           : (t.done ? "" : openBtn(t.project, linkOf[t.project] ? "" : `Let's work on this task from TASKS.md: "${t.title}"`, "Project", "act primary"))}</span>`}</div>`;
+      ""}</div>${opts.modal ? "" : `<div class="tools">${t.done || t.archived ? "" : `<a href="#" role="button" class="tb resolve" data-tip="Done" aria-label="Mark done"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3L13 4.5"/></svg></a>`}${
+      t.archived ? "" : `<a href="#" role="button" class="tb expand" data-tip="Details" aria-label="Details"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/></svg></a>`}${
+      conv ? `<a class="tb chat" href="${esc(conv.href)}" data-tip="Open chat" aria-label="Open the conversation" onclick="event.stopPropagation()"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg></a>`
+           : (t.done ? "" : projBtn(t))}</div>`}`;
   const m = longer;  // only cards with hidden text open on click; if everything is shown, a click does nothing
   // quick edit: double-click the title to rename (Enter saves, Esc cancels); click the date to change it
   if (!t.done && !t.archived) {
@@ -1974,9 +1992,9 @@ function card(t, opts = {}) {
   // a click anywhere on the card opens or closes its details (links inside still work as links)
   // cards with more to show open the whole task in a popup
   // clicking the card itself does nothing; the ⤢ button opens the full view
-  const ex = c.querySelector(".act.expand");
+  const ex = c.querySelector(".tb.expand");
   if (ex) ex.onclick = e => { e.preventDefault(); e.stopPropagation(); openTaskModal(t); };
-  const rs = c.querySelector(".act.resolve");  // one click: mark done (⌘Z undoes it)
+  const rs = c.querySelector(".tb.resolve");  // one click: mark done (⌘Z undoes it)
   if (rs) rs.onclick = e => { e.preventDefault(); e.stopPropagation(); moveTo(t, "Done"); };
   if (["status", "date"].includes(state.cols) && !opts.strip && !opts.modal && !t.archived) {
     c.draggable = true;
