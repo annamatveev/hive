@@ -161,33 +161,62 @@ PALETTE = ["#b9532f", "#2f6fb9", "#3f8f5a", "#7a5bb5", "#b58a2f", "#2f9aa0", "#b
 _scan = {"at": 0.0, "found": []}
 
 
+def _rel(path):
+    """How a project folder is stored: relative to ROOT when inside it, else absolute."""
+    path = pathlib.Path(path)
+    try:
+        return path.relative_to(ROOT).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def _scan_roots():
+    roots = []
+    for r in settings().get("scanRoots") or [str(ROOT)]:
+        pth = pathlib.Path(os.path.expanduser(str(r)))
+        if pth.is_dir():
+            roots.append(pth)
+    return roots or [ROOT]
+
+
 def discover():
-    """Folders (relative to ROOT) that hold a TASKS.md, two levels deep. Cached for 10 seconds."""
+    """Folders holding a TASKS.md under the scan folders (Settings), 1 to 3 levels deep. Cached for 10 seconds."""
     if time.time() - _scan["at"] < 10:
         return _scan["found"]
     found = []
+    depth = min(max(int(settings().get("scanDepth") or 2), 1), 3)
 
     def ok(d):  # plain folder names only, so a strange name can't inject anything into the page
         return d.is_dir() and not d.name.startswith(".") and d.name not in SKIP and re.fullmatch(r"[\w .-]+", d.name)
 
-    try:
-        for d in sorted(ROOT.iterdir()):
+    def walk(folder, level):
+        try:
+            kids = sorted(folder.iterdir())
+        except OSError:
+            return  # no permission to look inside
+        for d in kids:
             if not ok(d):
                 continue
             if (d / "TASKS.md").is_file():
-                found.append(d.name)
-            try:
-                found += [f"{d.name}/{e.name}" for e in sorted(d.iterdir()) if ok(e) and (e / "TASKS.md").is_file()]
-            except OSError:
-                pass  # no permission to look inside
-    except OSError:
-        pass
-    _scan.update(at=time.time(), found=found)
-    return found
+                found.append(_rel(d))
+            if level < depth:
+                walk(d, level + 1)
+
+    for root in _scan_roots():
+        if (root / "TASKS.md").is_file() and root != ROOT:
+            found.append(_rel(root))
+        walk(root, 1)
+    for extra in settings().get("extraFiles") or []:  # folders added by hand in Settings
+        pth = pathlib.Path(os.path.expanduser(str(extra)))
+        if (pth / "TASKS.md").is_file():
+            found.append(_rel(pth))
+    _scan.update(at=time.time(), found=list(dict.fromkeys(found)))
+    return _scan["found"]
 
 
-def projects():
-    """projects.json first (your names and colours), then any newly found folder."""
+def projects(include_hidden=False):
+    """projects.json first (your names and colours), then any found folder; minus the ones hidden in Settings."""
+    hidden = {str(pathlib.Path(os.path.expanduser(str(h)))) for h in (settings().get("hidden") or [])}
     known = {f for _, f, _ in PROJECTS}
     out = list(PROJECTS)
     for f in discover():
@@ -197,7 +226,47 @@ def projects():
         name = name[:1].upper() + name[1:]
         colour = PALETTE[int(hashlib.sha1(f.encode()).hexdigest(), 16) % len(PALETTE)]
         out.append((name, f, colour))
+    if not include_hidden:
+        out = [x for x in out if str(ROOT / x[1]) not in hidden]
     return out
+
+
+def settings_view():
+    """What the Settings panel shows."""
+    st = settings()
+    hidden = {str(pathlib.Path(os.path.expanduser(str(h)))) for h in (st.get("hidden") or [])}
+    found = [{"name": n, "path": str(ROOT / f), "shown": str(ROOT / f) not in hidden}
+             for n, f, c in projects(include_hidden=True) if (ROOT / f / "TASKS.md").exists()]
+    return {"found": found, "scanRoots": [str(r) for r in _scan_roots()], "scanDepth": int(st.get("scanDepth") or 2),
+            "extraFiles": st.get("extraFiles") or [], "backgroundRuns": bool(st.get("backgroundRuns")),
+            "home": str(pathlib.Path.home())}
+
+
+def save_settings(d):
+    st = settings()
+    roots = [os.path.expanduser(str(r).strip()) for r in d.get("scanRoots", []) if str(r).strip()]
+    for r in roots:
+        if not pathlib.Path(r).is_dir():
+            raise ValueError(f"Not a folder: {r}")
+    extra = []
+    for e in d.get("extraFiles", []):
+        e = os.path.expanduser(str(e).strip())
+        if not e:
+            continue
+        pth = pathlib.Path(e)
+        if pth.name == "TASKS.md":
+            pth = pth.parent
+        if not (pth / "TASKS.md").is_file():
+            raise ValueError(f"No TASKS.md in {pth}")
+        extra.append(str(pth))
+    st.update(scanRoots=roots or [str(ROOT)], scanDepth=min(max(int(d.get("scanDepth") or 2), 1), 3),
+              hidden=[str(h) for h in d.get("hidden", [])][:200], extraFiles=list(dict.fromkeys(extra)),
+              backgroundRuns=bool(d.get("backgroundRuns")), setupDone=True)
+    SETTINGS_FILE.write_text(json.dumps(st, indent=2), encoding="utf-8")
+    _scan["at"] = 0
+    return "Settings saved"
+
+
 MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 DATE_RE = re.compile(
     r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2})(?:\s*-\s*(\d{1,2}))?",
@@ -1191,6 +1260,7 @@ def version():
     h.update(f"{SELF.stat().st_mtime_ns};".encode())  # code edits also reload the page
     h.update(f"{_CONFIG.stat().st_mtime_ns if _CONFIG.exists() else 0};".encode())
     h.update(f"{RUNS_FILE.stat().st_mtime_ns if RUNS_FILE.exists() else 0};".encode())
+    h.update(f"{SETTINGS_FILE.stat().st_mtime_ns if SETTINGS_FILE.exists() else 0};".encode())
     return h.hexdigest()[:12]
 
 
@@ -1235,6 +1305,7 @@ def render():
         "tidy": tidy_findings(tasks),
         "runs": {k: {x: v[x] for x in ("status", "started", "ended", "session", "result") if x in v} for k, v in _runs().items()},
         "backgroundRuns": bool(settings().get("backgroundRuns")),
+        "firstRun": not settings().get("setupDone") and not _CONFIG.exists(),
         "next": [{"project": t["project"], "line": t["line"], "title": t["title"], "why": why} for t, why in next_tasks()],
         "tasks": tasks,
     }
@@ -1256,6 +1327,8 @@ class Handler(BaseHTTPRequestHandler):
             body, kind = render().encode(), "text/html; charset=utf-8"
         elif path == "/version":
             body, kind = version().encode(), "text/plain"
+        elif path == "/settings":
+            body, kind = json.dumps(settings_view()).encode(), "application/json"
         elif path == "/today":
             body, kind = digest().encode(), "text/plain; charset=utf-8"
         elif path == "/report":
@@ -1282,13 +1355,15 @@ class Handler(BaseHTTPRequestHandler):
         ok_origins = {f"http://localhost:{port}", f"http://127.0.0.1:{port}"}
         if host not in ("localhost", "127.0.0.1") or origin not in ok_origins \
                 or not (self.headers.get("Content-Type") or "").startswith("application/json") \
-                or self.path not in ("/move", "/undo", "/add", "/edit", "/update", "/run", "/delete"):
+                or self.path not in ("/move", "/undo", "/add", "/edit", "/update", "/run", "/delete", "/settings"):
             self.send_error(403)
             return
         try:
             req = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 100_000)) or b"{}")
             if self.path == "/undo":
                 msg = undo_last()
+            elif self.path == "/settings":
+                msg = save_settings(req)
             elif self.path == "/delete":
                 msg = delete_task(str(req["project"]), int(req["line"]), str(req["raw"]))
             elif self.path == "/run":
@@ -1649,6 +1724,17 @@ TEMPLATE = r"""<!DOCTYPE html>
   @media (max-width: 560px) { .tm-grid { grid-template-columns: 1fr 1fr; } }
   .tm-head { display:flex; align-items:center; gap: 2px; font-size: 12.5px; font-weight: 600; color: var(--soft); margin-bottom: 10px; }
   .tm-sec { color: var(--faint); font-weight: 500; margin-left: 4px; }
+  .gear { border: 1px solid var(--line); background: var(--surface); color: var(--soft); border-radius: 8px; width: 32px; height: 32px; display: grid; place-items: center; cursor: pointer; }
+  .gear:hover { color: var(--ink); border-color: var(--line2); }
+  .st-intro { margin: 0 0 12px; color: var(--soft); font-size: 13px; }
+  .st-sec { margin-bottom: 16px; } .st-sec h4 { margin: 0 0 6px; font-size: 12px; color: var(--faint); font-weight: 650; }
+  .st-item { display: flex; align-items: center; gap: 8px; padding: 5px 2px; font-size: 13px; }
+  .st-item .muted { margin-left: auto; font-size: 12px; } .st-item input { margin: 0; }
+  .st-rm { margin-left: auto; border: 0; background: none; color: var(--faint); font-size: 16px; cursor: pointer; }
+  .st-row { display: flex; gap: 8px; } .st-row input { flex: 1; }
+  #st-body input:not([type=checkbox]), #st-body textarea, #st-body select { font: 13px inherit; font-family: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; width: 100%; box-sizing: border-box; }
+  .st-row input { width: auto !important; }
+  .st-lbl { display: grid; gap: 4px; font-size: 11.5px; color: var(--faint); font-weight: 600; margin-bottom: 8px; }
   .tm-made { margin-left: auto; font-weight: 500; color: var(--faint); font-size: 12px; }
   .tm-x { margin-left: 8px; border: 0; background: none; font-size: 22px; line-height: 1; color: var(--faint); cursor: pointer; padding: 0 4px; border-radius: 6px; }
   .tm-x:hover { color: var(--ink); background: var(--col); }
@@ -1706,6 +1792,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   <header>
     <div class="brand"><div class="logo" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="h" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd25e"/><stop offset="1" stop-color="#e89b0c"/></linearGradient></defs><path d="M16 2.8 27.4 9.4v13.2L16 29.2 4.6 22.6V9.4Z" fill="url(#h)" stroke="url(#h)" stroke-width="3" stroke-linejoin="round"/><path d="M16 7.6 23.3 11.8v8.4L16 24.4 8.7 20.2v-8.4Z" fill="none" stroke="#7a4a00" stroke-opacity=".22" stroke-width="1.2" stroke-linejoin="round"/><path d="m11.3 16.4 3.2 3.1 6.3-6.6" fill="none" stroke="#3d2500" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div><h1>Hive</h1><p id="sub"></p></div></div>
     <div class="stats" id="stats"></div>
+    <button class="gear" id="gear" title="Settings" aria-label="Settings"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></svg></button>
   </header>
   <form class="addbox" id="add" autocomplete="off">
     <input type="text" name="title" placeholder="Add a task… (press Enter)" aria-label="New task">
@@ -1736,6 +1823,7 @@ TEMPLATE = r"""<!DOCTYPE html>
     <div class="results" id="results"></div>
     <div class="hint">↑ ↓ to choose · Enter to jump to it · Esc to close</div>
   </div></div>
+  <div class="overlay" id="settings" hidden><div class="panel tm" id="st-body"></div></div>
   <div class="overlay" id="taskmodal" hidden><div class="panel tm" id="tm-body"></div></div>
   <div class="overlay" id="help" hidden><div class="panel">
     <div class="keys">
@@ -2337,6 +2425,47 @@ function pillPick(options, cur) {
   btn.onkeydown = e => { if (e.key === "ArrowDown") { e.preventDefault(); open(); } };
   return { el: btn, value: () => value };
 }
+// ⚙ Settings: which TASKS.md files the board shows, where it looks, and background runs
+async function openSettings(welcome) {
+  const box = document.getElementById("settings"), body = document.getElementById("st-body");
+  let v; try { v = await (await fetch("/settings", { cache: "no-store" })).json(); } catch (e) { toast("Couldn't reach the server."); return; }
+  const short = pth => pth.startsWith(v.home) ? "~" + pth.slice(v.home.length) : pth;
+  body.innerHTML = `
+    <div class="tm-head">${welcome ? "Welcome to Hive" : "Settings"}<button class="tm-x" id="st-x" aria-label="Close" style="margin-left:auto">×</button></div>
+    ${welcome ? `<p class="st-intro">Hive looked through your folders and found these TASKS.md files. Untick any you don't want on the board, add others, and you're set. You can change this any time with ⚙.</p>` : ""}
+    <div class="st-sec"><h4>Projects on the board</h4><div id="st-found"></div></div>
+    <div class="st-sec"><h4>Add a TASKS.md that Hive didn't find</h4>
+      <div class="st-row"><input id="st-add" placeholder="Folder or file path, e.g. ~/work/client-a or ~/notes/TASKS.md"><button class="tm-cancel" id="st-addbtn" type="button">Add</button></div>
+      <div id="st-extra"></div></div>
+    <div class="st-sec"><h4>Where Hive looks</h4>
+      <label class="st-lbl">Folders to scan, one per line<textarea id="st-roots" rows="2">${esc(v.scanRoots.map(short).join("\n"))}</textarea></label>
+      <label class="st-lbl">How deep<select id="st-depth">${[1, 2, 3].map(n => `<option value="${n}"${n === v.scanDepth ? " selected" : ""}>${n} folder${n > 1 ? "s" : ""} in</option>`).join("")}</select></label></div>
+    <div class="st-sec"><h4>Claude</h4><label class="tm-check"><input type="checkbox" id="st-bg" ${v.backgroundRuns ? "checked" : ""}> Let Claude work on its own tasks in the background (asks each time, no shell)</label></div>
+    <div class="tm-foot"><span class="tm-sp"></span><button class="tm-cancel" id="st-cancel" type="button">Cancel</button><button class="tm-save" id="st-save" type="button">Save</button></div>`;
+  const extra = [...v.extraFiles];
+  const found = body.querySelector("#st-found");
+  v.found.forEach(f => found.insertAdjacentHTML("beforeend", `<label class="st-item"><input type="checkbox" data-path="${esc(f.path)}" ${f.shown ? "checked" : ""}><b>${esc(f.name)}</b><span class="muted">${esc(short(f.path))}</span></label>`));
+  if (!v.found.length) found.innerHTML = `<p class="muted">No TASKS.md files found yet. Add one below, or scan more folders.</p>`;
+  const drawExtra = () => { body.querySelector("#st-extra").innerHTML = extra.map((e, i) => `<div class="st-item">${esc(short(e))}<button type="button" class="st-rm" data-i="${i}" aria-label="Remove">×</button></div>`).join("");
+    body.querySelectorAll(".st-rm").forEach(b => b.onclick = () => { extra.splice(+b.dataset.i, 1); drawExtra(); }); };
+  drawExtra();
+  body.querySelector("#st-addbtn").onclick = () => { const val = body.querySelector("#st-add").value.trim(); if (val) { extra.push(val); body.querySelector("#st-add").value = ""; drawExtra(); } };
+  const close = () => { box.hidden = true; };
+  body.querySelector("#st-x").onclick = close; body.querySelector("#st-cancel").onclick = close;
+  body.querySelector("#st-save").onclick = async () => {
+    const hidden = [...body.querySelectorAll("#st-found input")].filter(i => !i.checked).map(i => i.dataset.path);
+    const payload = { hidden, extraFiles: extra, scanRoots: body.querySelector("#st-roots").value.split("\n"), scanDepth: +body.querySelector("#st-depth").value,
+      backgroundRuns: body.querySelector("#st-bg").checked };
+    try {
+      const r = await fetch("/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      const msg = await r.text();
+      if (r.ok) { sessionStorage.setItem("toast", msg); location.reload(); } else toast(msg);
+    } catch (e) { toast("Couldn't reach the server."); }
+  };
+  body.onkeydown = e => { if (e.key === "Escape") close(); e.stopPropagation(); };
+  box.hidden = false;
+}
+document.getElementById("gear").onclick = () => openSettings(false);
 function closeTaskModal() { document.getElementById("taskmodal").hidden = true; closeCal(); }
 function closeCal() { if (calEl) { calEl.remove(); calEl = null; } }
 function openCal(anchor, value, onPick) {
@@ -2576,6 +2705,7 @@ document.getElementById("sub").textContent =
 document.getElementById("foot").textContent = DATA.missing.length ? `No TASKS.md yet: ${DATA.missing.join(", ")}.` : "";
 render();
 offerPickup();
+if (DATA.firstRun) openSettings(true);  // first open: show what Hive found
 setInterval(async () => {
   try {
     const r = await fetch("/version", { cache: "no-store" });

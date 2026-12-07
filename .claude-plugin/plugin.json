@@ -1,6 +1,6 @@
 {
   "name": "hive",
-  "version": "1.9.3",
+  "version": "1.10.0",
   "description": "One task board for you and Claude across all your projects: every TASKS.md on one live local board, plus the rules that keep Claude's sessions writing tasks in its format.",
   "author": {
     "name": "annamatveev"
