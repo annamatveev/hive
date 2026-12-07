@@ -34,6 +34,10 @@ with one click. It runs on your own computer and reads plain files, so nothing l
 - Pause notes: when Claude stops mid-task it leaves a one-line note (done, decided, left); the card shows ⏸ and
   the next session picks up from there.
 - Old finished tasks move to `TASKS-done.md` instead of being deleted; ⌘K and the "All done" view search them.
+- **Live work shows up by itself:** when a Claude session starts real work, it puts a card in In progress
+  (marked `#live`) and keeps its open steps as a checklist. If the session goes quiet for 6 hours with steps
+  left, Hive turns the card into a "Complete: …" to-do, so nothing is forgotten. A small plugin hook records
+  only when each folder's session was last active.
 - Drop a card into **In progress** and Hive offers to start work: your tasks open a Claude session with the
   task typed in, ready to send. Claude's own tasks can run **in the background** (opt-in: put
   `{"backgroundRuns": true}` in `~/.hive/settings.json`). Hive asks each time, Claude may read and edit files in

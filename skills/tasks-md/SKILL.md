@@ -42,6 +42,19 @@ Keep this format so the board shows each task in the right place.
    `  - Paused YYYY-MM-DD: did X; decided Y; left: Z. Conversation: <your conversation link>`
    One line, plain words. The board marks the card ⏸ paused.
 
+## Live work in a session
+When a session starts real work in a project folder that has a TASKS.md (not a quick question), make sure
+one card in `## In Progress` stands for it, so the user sees it on the board:
+1. If the work matches an existing task, move that one to In Progress. Otherwise add a new one there:
+   `- [ ] **<what you're doing, in a few words>** - Claude #live` (or the user's name + Claude if they're
+   doing it with you), with `  - Added by Claude, YYYY-MM-DD` and a Conversation link if you know it.
+   Add `#live` to an existing task's line too while you work on it.
+2. Keep its open steps as a checklist under it (`  - [ ] Step`) and tick them as you go. Update the list at the
+   end of each reply where work is still open, so it always says what's left.
+3. When the work is done: mark the card done the usual way (one-line result, moved to Done) and remove `#live`.
+4. If the session goes quiet for 6 hours with steps still open, the Hive board turns the card into a
+   `Complete: …` to-do in Active by itself, so nothing is forgotten. You don't need to do anything for that.
+
 ## When you pick up a task
 Read its sub-bullets first, especially the latest `Paused ...` note: it says what was done, what was
 decided and what's left. Continue from there instead of starting over, and replace the pause note

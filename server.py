@@ -770,6 +770,95 @@ def start_run(project, line, raw):
     return f"Claude started working on \"{t['title']}\" in the background"
 
 
+# --- Live sessions: #live cards and leftovers after 6 quiet hours ------------------------------------
+# The plugin's hook calls `server.py --touch` on every prompt and reply. It records only when each folder's
+# session was last active. The server then turns a #live card that still has open steps, in a project whose
+# sessions have been quiet for 6 hours, into a "Complete: …" to-do in Active.
+ACTIVITY_FILE = DATA / "activity.json"
+QUIET_HOURS = 6
+
+
+def touch(stdin_text):
+    """Hook entry point: remember that a session in this folder was just active. Never fails loudly."""
+    try:
+        info = json.loads(stdin_text or "{}")
+    except ValueError:
+        info = {}
+    cwd = str(info.get("cwd") or os.getcwd())
+    try:
+        act = json.loads(ACTIVITY_FILE.read_text(encoding="utf-8")) if ACTIVITY_FILE.exists() else {}
+    except ValueError:
+        act = {}
+    act[cwd] = {"at": time.time(), "session": str(info.get("session_id") or "")[:80]}
+    if len(act) > 300:  # keep the file small
+        act = dict(sorted(act.items(), key=lambda kv: kv[1]["at"])[-200:])
+    tmp = ACTIVITY_FILE.with_name("activity.json.tmp")
+    tmp.write_text(json.dumps(act), encoding="utf-8")
+    os.replace(tmp, ACTIVITY_FILE)
+
+
+def _last_active(folder):
+    try:
+        act = json.loads(ACTIVITY_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    folder = str(folder)
+    times = [v.get("at", 0) for k, v in act.items() if k == folder or k.startswith(folder + os.sep)]
+    return max(times) if times else None
+
+
+def sweep_live(now=None):
+    """Turn quiet #live cards with open steps into 'Complete: …' to-dos. Returns how many it changed."""
+    now = now or time.time()
+    changed = 0
+    for name, _, path in files():
+        if not path.exists():
+            continue
+        last = _last_active(path.parent)
+        if last is None or now - last < QUIET_HOURS * 3600:
+            continue
+        today = datetime.date.today()
+        for t in parse_file(name, "", path, today):
+            if t["done"] or t["section"] != "In Progress" or not re.search(r"#live\b", t["raw"]):
+                continue
+            left = [c["text"] for c in t["checks"] if not c["done"]]
+            text, lines, i = _locate(path, t["line"], t["raw"])
+            end = i + 1
+            while end < len(lines) and lines[end].startswith("  "):
+                end += 1
+            block = lines[i:end]
+            head = re.sub(r"\s*#live\b", "", block[0])
+            if left:
+                if "**Complete: " not in head:
+                    head = head.replace("**", "**Complete: ", 1)
+                note = (f"  - Paused {today.isoformat()}: the session went quiet for {QUIET_HOURS} hours; "
+                        f"left: {'; '.join(left)[:240]}.")
+                block = [head] + [l for l in block[1:] if not l.lstrip().lower().startswith("- paused")] + [note]
+                del lines[i:end]
+                lines = _insert_block(lines, block, "Active")
+            else:  # nothing left open: just stop calling it live
+                lines[i] = head
+            new = "\n".join(lines)
+            with UNDO_LOCK:
+                _write(path, new)
+                stack = _undo_stack()[-29:]
+                stack.append({"path": str(path), "before": text, "after": new, "label": f"turned \"{t['title']}\" into a to-do"})
+                UNDO_FILE.write_text(json.dumps(stack), encoding="utf-8")
+            changed += 1
+            break  # file changed: re-read on the next pass
+    return changed
+
+
+def _sweeper():
+    while True:
+        try:
+            while sweep_live():
+                pass
+        except Exception as e:  # never let a bad file stop the board
+            print(f"live-card check failed: {e}", flush=True)
+        time.sleep(600)
+
+
 SEEN_FILE = DATA / "seen.json"  # first day each task was seen in its column, for the "stale" flag
 
 
@@ -1124,6 +1213,9 @@ def main():
         out.write_text(render(), encoding="utf-8")
         print(f"wrote {out}")
         return
+    if "--touch" in sys.argv:  # called by the plugin's hook; quiet and fast
+        touch(sys.stdin.read() if not sys.stdin.isatty() else "")
+        return
     if "--today" in sys.argv:
         print(digest(), end="")
         return
@@ -1145,6 +1237,7 @@ def main():
     port = int(os.environ.get("TASKS_PORT", "8765"))
     print(f"Hive on http://localhost:{port}", flush=True)
     threading.Thread(target=restart_on_edit, daemon=True).start()
+    threading.Thread(target=_sweeper, daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 
 
@@ -1681,7 +1774,7 @@ function card(t, opts = {}) {
   // short detail text shows right on the card; longer details get a "See more"
   // the date already has its own chip, so leave "due Dec 9" out of the preview
   const extraNoDate = extra.replace(/\b(due|on|by|from|starts?|until|before|after|arrives)\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2}(\s*-\s*\d{1,2})?/gi, "")
-    .replace(/^[\s,;:–-]+|[\s,;:–-]+$/g, "").replace(/^\((.*)\)$/, "$1").trim();
+    .replace(/#(live|quick|notquick)\b/gi, "").replace(/^[\s,;:–-]+|[\s,;:–-]+$/g, "").replace(/^\((.*)\)$/, "$1").trim();
   const previewText = (extraNoDate && !t.done ? extraNoDate : mdNotes.find(n => !/^paused\b/i.test(n))) || "";
   if (extraNoDate && !t.done) more.unshift(`<li>${mdInline(extraNoDate)}</li>`);
   // the rest of the details, minus the line already shown as the preview
@@ -1690,7 +1783,7 @@ function card(t, opts = {}) {
   const longer = restItems.length > 0 || previewText.length > 70;
   c.innerHTML = `<div class="title">${esc(t.title)}</div>${
     previewText ? `<div class="preview">${mdInline(previewText)}</div>` : ""}<ul class="details"${opts.modal ? "" : " hidden"}>${restItems.join("")}</ul>
-    <div class="meta">${live ? `<span class="live" title="Being worked on now"><i></i>${run && run.status === "running" ? "Claude is working (background)" : ownersOf(t).includes("Claude") ? "Claude is on it" : "In progress"}</span>` : ""}${
+    <div class="meta">${live ? `<span class="live" title="Being worked on now"><i></i>${run && run.status === "running" ? "Claude is working (background)" : /#live\b/.test(t.rest) ? "Live in a session" : ownersOf(t).includes("Claude") ? "Claude is on it" : "In progress"}</span>` : ""}${
       run && run.status !== "running" ? `<span class="flag ${run.status === "failed" ? "block" : "steps all"}">${run.status === "failed" ? "run failed" : "run finished"}</span>` : ""}${badges(ownersOf(t))}${isQuick(t) ? `<span class="quick" title="Quick: a yes, a pick or a prompt">⚡</span>` : ""}${
       !t.done && !t.due ? `<span class="when add-date" title="Add date" aria-label="Add date"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2" y="3" width="12" height="11" rx="2"/><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3"/></svg></span>` : ""}${
       sched ? `<span class="bell" title="Scheduled for that day">🔔</span>` : ""}${
