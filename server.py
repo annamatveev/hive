@@ -1625,8 +1625,8 @@ TEMPLATE = r"""<!DOCTYPE html>
   .tp-proj { margin-left: auto; font-size: 11px; color: var(--faint); flex: none; padding-left: 8px; }
   .tm-notes-head { display: flex; align-items: center; gap: 8px; }
   .tm-edit-notes { border: 0; background: none; color: var(--accent); font: 600 11.5px inherit; font-family: inherit; cursor: pointer; padding: 0; }
-  .tm-md { font-size: 13.5px; line-height: 1.5; font-weight: 400; color: var(--ink); border: 1px solid transparent; border-radius: 8px; padding: 6px 8px; margin: 0 -8px; cursor: text; }
-  .tm-md:hover { border-color: var(--line); background: var(--bg); }
+  .tm-md { font-size: 13.5px; line-height: 1.5; font-weight: 400; color: var(--ink); padding: 2px 0; user-select: text; -webkit-user-select: text; }
+  .tm-copy { border: 0; background: none; color: var(--accent); font: 600 11.5px inherit; font-family: inherit; cursor: pointer; padding: 0; margin-left: 4px; }
   .tm-md p, .tm-md ul { margin: 0 0 6px; } .tm-md ul { padding-left: 18px; } .tm-md h4 { margin: 8px 0 4px; font-size: 13.5px; }
   .tm-md a, .details a, .preview a { color: var(--accent); }
   .tm-md code, .details code, .preview code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--col); padding: 1px 4px; border-radius: 4px; }
@@ -2185,8 +2185,8 @@ function openTaskModal(t) {
     </div>
     <button type="button" class="tm-quick" aria-pressed="${isQuick(t)}" title="Just a yes, a pick or a short prompt">⚡ Quick</button>
     <div class="tm-field">Blocked by<div data-pick="blocked"></div></div>
-    <div class="tm-field"><span class="tm-notes-head">Notes <button type="button" class="tm-edit-notes">Edit</button></span>
-      <div class="tm-md" tabindex="0" title="Click to edit">${notes.trim() ? mdBlock(notes) : `<span class="muted">No notes yet. Click to add (Markdown works: **bold**, [links](https://…), - lists).</span>`}</div>
+    <div class="tm-field"><span class="tm-notes-head">Notes <button type="button" class="tm-edit-notes">Edit</button><button type="button" class="tm-copy" title="Copy the title and notes">Copy</button></span>
+      <div class="tm-md">${notes.trim() ? mdBlock(notes) : `<span class="muted">No notes yet. Press Edit to add some (Markdown works: **bold**, [links](https://…), - lists).</span>`}</div>
       <textarea name="notes" rows="5" hidden placeholder="Markdown: **bold**, *italic*, \`code\`, [link](https://…), # heading, - list">${esc(notes)}</textarea></div>
     <div class="tm-field">Checklist<div class="tm-steps"></div><button type="button" class="tm-add">+ Add a step</button></div>
     <div class="tm-foot">
@@ -2210,11 +2210,15 @@ function openTaskModal(t) {
   const editNotes = on => {
     mdArea.hidden = !on; mdView.hidden = on; mdBtn.textContent = on ? "Preview" : "Edit";
     if (on) { mdArea.focus(); mdArea.style.height = "auto"; mdArea.style.height = Math.max(110, mdArea.scrollHeight) + "px"; }
-    else mdView.innerHTML = mdArea.value.trim() ? mdBlock(mdArea.value) : `<span class="muted">No notes yet. Click to add.</span>`;
+    else mdView.innerHTML = mdArea.value.trim() ? mdBlock(mdArea.value) : `<span class="muted">No notes yet. Press Edit to add some.</span>`;
   };
   mdBtn.onclick = () => editNotes(mdArea.hidden);
-  mdView.onclick = e => { if (!e.target.closest("a")) editNotes(true); };
-  mdView.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); editNotes(true); } };
+  // copying only happens when you press Copy
+  form.querySelector(".tm-copy").onclick = async ev => {
+    const txt = `${ttl.value.trim()}\n\n${mdArea.value.trim()}`.trim();
+    try { await navigator.clipboard.writeText(txt); ev.target.textContent = "Copied ✓"; setTimeout(() => ev.target.textContent = "Copy", 1500); }
+    catch (err) { toast("Couldn't copy."); }
+  };
   const dateBtn = form.querySelector(".tm-date");
   const drawDate = () => { dateBtn.textContent = f.due ? `${fmt(parse(f.due))} · ${rel(diff(f.due))}` : "No date"; };
   drawDate();
@@ -2490,7 +2494,9 @@ q.onkeydown = e => {
   e.stopPropagation();
 };
 searchBox.onclick = e => { if (e.target === searchBox) closeOverlays(); };
-document.getElementById("taskmodal").onclick = e => { if (e.target.id === "taskmodal") closeTaskModal(); };
+let downOnBackdrop = false;
+document.getElementById("taskmodal").onmousedown = e => { downOnBackdrop = e.target.id === "taskmodal"; };
+document.getElementById("taskmodal").onclick = e => { if (e.target.id === "taskmodal" && downOnBackdrop) closeTaskModal(); downOnBackdrop = false; };
 document.getElementById("help").onclick = e => { if (e.target.id === "help") closeOverlays(); };
 document.getElementById("kbdhint").onclick = () => { document.getElementById("help").hidden = false; };
 function jumpTo(t) {
