@@ -1224,7 +1224,7 @@ TEMPLATE = r"""<!DOCTYPE html>
     font-family: inherit; font-size: 12px; font-weight: 600; line-height: 1; text-decoration: none; cursor: pointer; white-space: nowrap; user-select: none; -webkit-user-select: none; }
   .meta .act svg { width: 13px; height: 13px; flex: none; }
   .meta .act:hover { color: var(--ink); border-color: var(--line2); background: var(--col); }
-  .meta .act.primary { background: var(--honey); border-color: color-mix(in srgb, var(--honey) 70%, #000); color: #2b1d03; }  /* a visible edge, like Details */
+  .meta .act.primary { height: 26px; width: 84px; font-size: 11.5px; background: var(--honey); border-color: color-mix(in srgb, var(--honey) 70%, #000); color: #2b1d03; }  /* a visible edge, like Details */
   .meta .act.primary:hover { filter: brightness(1.06); }
   /* in the bottom row, with its space kept, so it never covers the date or project and the card never grows */
   .task .open.work { flex: none; margin-left: auto; opacity: 0; transition: opacity .12s; padding: 1px 8px; font-size: 11px; }
