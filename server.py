@@ -950,6 +950,10 @@ def touch(stdin_text):
         cur = ses.get(sid) or {"cwd": cwd, "started": time.time(), "first": ""}
         cur["at"] = time.time()
         cur["cwds"] = list(dict.fromkeys((cur.get("cwds") or [cur.get("cwd", cwd)]) + [cwd]))[-12:]  # every folder it worked in
+        pr = str(info.get("prompt") or "")
+        pm, tm = re.search(r'<project id="(chan_[A-Za-z0-9]+)"', pr), re.search(r'<thread ts="(cmsg_[A-Za-z0-9]+)"', pr)
+        if pm and tm and not cur.get("link"):  # a thread in a Claude project: its address, for the board's Open button
+            cur["link"] = f"https://claude.ai/code/project/{pm.group(1)}?thread={tm.group(1)}"
         if event == "UserPromptSubmit" and (not cur.get("first") or cur["first"].startswith(("The messages below", "@"))):
             cur["first"] = _first_line(str(info.get("prompt") or ""))
         ses[sid] = cur
@@ -1018,7 +1022,8 @@ def session_list():
         proj = _project_for(v.get("cwds") or [str(v.get("cwd") or "")], folders)
         if not proj or not v.get("first"):
             continue
-        out.append({"project": proj, "first": v["first"], "ago": int((now - v.get("at", now)) // 60),
+        out.append({"project": proj, "first": v["first"], "ago": int((now - v.get("at", now)) // 60), "sid": sid,
+                    "link": v.get("link") or "",
                     "active": now - v.get("at", 0) < 1200,
                     "ended": datetime.datetime.fromtimestamp(v.get("at", now)).strftime("%Y-%m-%d")})
     have = {x["project"] for x in out if x["active"]}
@@ -1039,6 +1044,30 @@ def _last_active_by_name(name):
         return None
     times = [v.get("at", 0) for k, v in act.items() if any(p.lower() == name.lower() for p in pathlib.Path(k).parts)]
     return max(times) if times else None
+
+
+def resume_session(sid):
+    """Open Terminal and resume one ended local Claude Code session (`claude --resume <id>`) in its folder."""
+    try:
+        ses = json.loads(SESSIONS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        ses = {}
+    v = ses.get(sid)
+    if not v or not re.fullmatch(r"[0-9a-f-]{36}", sid):
+        raise ValueError("Hive doesn't know that session.")
+    folder = next((c for c in reversed(v.get("cwds") or [v.get("cwd", "")]) if c and pathlib.Path(c).is_dir()), None)
+    if not folder:
+        proj = _project_for(v.get("cwds") or [v.get("cwd", "")], [(n, str(p.parent)) for n, _, p in files()])
+        folder = next((str(p.parent) for n, _, p in files() if n == proj), None)
+    if not folder:
+        raise ValueError("That session's folder no longer exists.")
+    import shlex, subprocess
+    cmd = f"cd {shlex.quote(folder)} && claude --resume {sid}"
+    if sys.platform == "darwin":
+        script = f'tell application "Terminal" to do script "{cmd.replace(chr(92), chr(92) * 2).replace(chr(34), chr(92) + chr(34))}"'
+        subprocess.Popen(["osascript", "-e", script, "-e", 'tell application "Terminal" to activate'])
+        return "Opening the session in Terminal"
+    raise ValueError(f"Run this in a terminal: {cmd}")
 
 
 def _last_active(folder):
@@ -1482,7 +1511,7 @@ class Handler(BaseHTTPRequestHandler):
         ok_origins = {f"http://localhost:{port}", f"http://127.0.0.1:{port}"}
         if host not in ("localhost", "127.0.0.1") or origin not in ok_origins \
                 or not (self.headers.get("Content-Type") or "").startswith("application/json") \
-                or self.path not in ("/move", "/undo", "/add", "/edit", "/update", "/run", "/delete", "/settings"):
+                or self.path not in ("/move", "/undo", "/add", "/edit", "/update", "/run", "/delete", "/settings", "/resume"):
             self.send_error(403)
             return
         try:
@@ -1491,6 +1520,8 @@ class Handler(BaseHTTPRequestHandler):
                 msg = undo_last()
             elif self.path == "/settings":
                 msg = save_settings(req)
+            elif self.path == "/resume":
+                msg = resume_session(str(req.get("sid", "")))
             elif self.path == "/delete":
                 msg = delete_task(str(req["project"]), int(req["line"]), str(req["raw"]))
             elif self.path == "/run":
@@ -1722,6 +1753,9 @@ TEMPLATE = r"""<!DOCTYPE html>
   .sess-m { display: flex; align-items: center; gap: 6px; margin-top: 7px; font-size: 11.5px; color: var(--claude); font-weight: 600; }
   .sess-m i { width: 6px; height: 6px; border-radius: 50%; background: var(--claude); animation: pulse 2s ease-in-out infinite; flex: none; }
   .sess-m .muted { margin-left: auto; font-weight: 500; color: var(--faint); }
+  .sess-go { margin-left: 8px; height: 24px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--line2); background: var(--col); color: var(--ink);
+    font: 600 11.5px inherit; font-family: inherit; text-decoration: none; display: inline-flex; align-items: center; cursor: pointer; flex: none; }
+  .sess-go:hover { border-color: var(--claude); color: var(--claude); }
   .sess.quiet { border-style: solid; border-color: var(--line); }
   .sess.quiet .sess-t { color: var(--soft); } .sess.quiet .sess-m { color: var(--faint); }
   .live { display:inline-flex; align-items:center; gap: 5px; font-size: 11px; font-weight: 600; color: var(--claude); white-space: nowrap; }
@@ -2258,7 +2292,20 @@ function sessionChips(box, list, project, done) {
     .slice(0, done ? 5 : 3)
     .forEach(x => box.appendChild(el("div", "sess" + (done ? " quiet" : ""),
       `<div class="sess-t">${esc(x.first)}</div><div class="sess-m">${done ? "" : "<i></i>"}<span>${done ? "Session ended" : "Live session"}</span><span class="muted">${
-      project ? "" : esc(x.project) + " · "}${done ? (x.ago < 1440 ? "today" : fmt(parse(x.ended))) : x.ago ? `${x.ago} min ago` : "now"}</span></div>`)));
+      project ? "" : esc(x.project) + " · "}${done ? (x.ago < 1440 ? "today" : fmt(parse(x.ended))) : x.ago ? `${x.ago} min ago` : "now"}</span>${sessionBtn(x, done)}</div>`)));
+  box.querySelectorAll(".sess-go[data-sid]").forEach(b => b.onclick = async () => {
+    try {
+      const r = await fetch("/resume", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sid: b.dataset.sid }) });
+      toast(await r.text());
+    } catch (e) { toast("Couldn't reach the server."); }
+  });
+}
+// jump into a session: a Claude project thread opens in the Claude app; an ended local session reopens in Terminal
+function sessionBtn(x, done) {
+  const m = /^https:\/\/claude\.ai\/code\/project\/(chan_[A-Za-z0-9]+)\?thread=(cmsg_[A-Za-z0-9]+)$/.exec(x.link || "");
+  if (m) return `<a class="sess-go" href="claude://claude.ai/code/project/${m[1]}?thread=${m[2]}">Open ↗</a>`;
+  if (done && x.sid && /^[0-9a-f-]{36}$/.test(x.sid)) return `<button class="sess-go" type="button" data-sid="${x.sid}" title="Resume it in Terminal">Resume ↗</button>`;
+  return "";
 }
 function fillCards(box, name, list, opts) {
   if (name === "In progress") sessionChips(box, list, opts.project, false);
