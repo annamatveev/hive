@@ -23,7 +23,8 @@ with one click. It runs on your own computer and reads plain files, so nothing l
 
 - Finds every `TASKS.md` one or two folders inside your home folder by itself. ⚙ Settings lets you untick
   files, add any TASKS.md it missed, and change where and how deep it looks. The first open shows what it found.
-- Columns by status, date or project, with optional swimlanes per project.
+- Columns by status, date or project, with optional swimlanes per project. Collapse a project row with ▾;
+  collapsed rows, filters and views stay as you left them after a refresh.
 - Drag a card to move the task in its `TASKS.md`, or click ✓ to resolve it. ⌘Z / Ctrl+Z undoes it.
 - Quick add, a Today strip, ⚡ quick tasks, stale flags, and one click into the project in Claude.
 - See what Claude is working on right now: In progress cards pulse, with a link to the conversation.

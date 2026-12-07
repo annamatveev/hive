@@ -1945,6 +1945,10 @@ TEMPLATE = r"""<!DOCTYPE html>
   .lane-cell { background: var(--col); border: 1px solid var(--line); border-radius: 10px; padding: 6px 6px 0; min-height: 56px; }
   .lane-cell .empty { padding: 10px 4px; }
   .lane-cell.folded { display:flex; align-items:flex-start; justify-content:center; color: var(--faint); font-size: 12px; cursor: pointer; padding-top: 10px; }
+  .lane-tog { border: 0; background: none; color: var(--faint); cursor: pointer; font-size: 12px; width: 18px; padding: 0; margin-right: 2px; }
+  .lane-tog:hover { color: var(--ink); }
+  .lane-name.shut { padding-top: 6px; padding-bottom: 6px; }
+  .lane-cell.shut { min-height: 0; padding: 6px 10px; font-size: 12px; color: var(--faint); cursor: pointer; }
   .lane-name .open { font-weight: 500; display: inline-block; margin-top: 4px; }
   .col-open { margin: -4px 0 10px 4px; }
   .task[draggable="true"] { cursor: grab; }
@@ -2038,8 +2042,12 @@ const OWNERS = Object.fromEntries(DATA.owners.map(o => [o, o[0].toUpperCase()]))
 const OWNER_IDX = Object.fromEntries(DATA.owners.map((o, i) => [o, i]));
 const OWNER_STRIP = new RegExp(`^(${DATA.owners.join("|")})(\\s*\\+\\s*(${DATA.owners.join("|")}))?\\b[,;:]?\\s*`, "i");
 const savedCols = localStorage.getItem("cols3"), savedLanes = localStorage.getItem("lanes3");
+// filters and view choices survive a refresh (kept in this browser)
+const kept = (() => { try { return JSON.parse(localStorage.getItem("hiveFilters") || "{}"); } catch (e) { return {}; } })();
 const state = {
-  owner: "All", quick: false, projects: new Set(DATA.projects.map(p => p.name)),
+  owner: ["All", ...DATA.owners].includes(kept.owner) ? kept.owner : "All", quick: !!kept.quick,
+  projects: new Set(DATA.projects.map(p => p.name).filter(n => !(kept.hiddenProjects || []).includes(n))),  // new projects show
+  collapsed: new Set(kept.collapsed || []),  // project rows folded to one line
   cols: COLS.some(v => v[0] === savedCols) ? savedCols : "status",      // what the columns are
   lanes: LANES.some(v => v[0] === savedLanes) ? savedLanes : "project", // rows across the board
   folded: new Set(JSON.parse(localStorage.getItem("folded") || '["Someday", "Done (last 7 days)"]')),
@@ -2334,7 +2342,12 @@ function columnHead(name, count, colour, foldable) {
   return h;
 }
 
+function keepFilters() {
+  localStorage.setItem("hiveFilters", JSON.stringify({ owner: state.owner, quick: state.quick, collapsed: [...state.collapsed],
+    hiddenProjects: DATA.projects.map(p => p.name).filter(n => !state.projects.has(n)) }));
+}
 function render() {
+  keepFilters();
   renderBars();
   const vis = DATA.tasks.filter(t => state.projects.has(t.project) && (state.owner === "All" || ownersOf(t).includes(state.owner))
     && (!state.quick || isQuick(t)));
@@ -2389,11 +2402,15 @@ function render() {
       cell.appendChild(columnHead(n, list.length, null, true)); box.appendChild(cell);
     });
     DATA.projects.filter(pr => state.projects.has(pr.name)).forEach(pr => {
-      box.appendChild(el("div", "lane-name", `<div><span class="dot" style="background:${pr.colour}"></span>${esc(pr.name)}<br>${openBtn(pr.name)}</div>`));
+      const shut = state.collapsed.has(pr.name);
+      const ln = el("div", "lane-name" + (shut ? " shut" : ""), `<div><button class="lane-tog" type="button" aria-label="${shut ? "Expand" : "Collapse"} ${esc(pr.name)}" aria-expanded="${!shut}">${shut ? "▸" : "▾"}</button><span class="dot" style="background:${pr.colour}"></span>${esc(pr.name)}${shut ? "" : `<br>${openBtn(pr.name)}`}</div>`);
+      ln.querySelector(".lane-tog").onclick = () => { shut ? state.collapsed.delete(pr.name) : state.collapsed.add(pr.name); render(); };
+      box.appendChild(ln);
       shown.forEach(([n, all, , section]) => {
         const list = all.filter(t => t.project === pr.name);
-        const cell = el("div", "lane-cell" + (state.folded.has(n) ? " folded" : ""));
-        if (state.folded.has(n)) { cell.textContent = list.length || ""; cell.onclick = () => toggleFold(n); }
+        const cell = el("div", "lane-cell" + (state.folded.has(n) ? " folded" : "") + (shut ? " shut" : ""));
+        if (shut) { cell.textContent = list.length ? `${list.length} task${list.length > 1 ? "s" : ""}` : ""; cell.onclick = () => { state.collapsed.delete(pr.name); render(); }; }
+        else if (state.folded.has(n)) { cell.textContent = list.length || ""; cell.onclick = () => toggleFold(n); }
         else fill(cell, n, list, { noProject: true, project: pr.name });
         if (section) dropTarget(cell, section);
         box.appendChild(cell);
