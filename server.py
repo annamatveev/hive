@@ -1560,9 +1560,9 @@ TEMPLATE = r"""<!DOCTYPE html>
   /* sits in the card's bottom-right corner, over the meta row, so the card never grows on hover */
   /* card tools: a small icon bar in the top-right corner, on hover; the title makes room only then */
   .tools { position: absolute; top: 7px; right: 7px; display: flex; gap: 1px; padding: 2px; border-radius: 8px; background: var(--surface);
-    border: 1px solid var(--line2); box-shadow: 0 4px 12px rgba(0,0,0,.25); opacity: 0; pointer-events: none; transition: opacity .12s; z-index: 2; }
+    border: 1px solid var(--line2); box-shadow: -14px 0 10px -2px var(--surface), 0 4px 12px rgba(0,0,0,.25); opacity: 0; pointer-events: none; transition: opacity .12s; z-index: 2; }
+  /* the bar floats over the card (nothing moves on hover, so no flicker); a soft fade hides the text under it */
   .task:hover .tools, .task:focus-within .tools { opacity: 1; pointer-events: auto; }
-  .task:hover .title, .task:focus-within .title { padding-right: 92px; }
   .tb { position: relative; width: 28px; height: 28px; border-radius: 6px; display: grid; place-items: center; color: var(--soft); text-decoration: none; user-select: none; }
   .tb svg { width: 15px; height: 15px; }
   .tb:hover { background: var(--col); color: var(--ink); }
