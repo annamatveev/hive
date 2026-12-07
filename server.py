@@ -898,17 +898,47 @@ ACTIVITY_FILE = DATA / "activity.json"
 QUIET_HOURS = 6
 
 
+LIVE_RULE = (
+    "Hive (the user's task board) reads {tasks}. If this session does real work there (more than a quick "
+    "question or a few minutes), keep exactly one card for it in `## In Progress` of that file: reuse a matching "
+    "task or add `- [ ] **<what you're doing>** - Claude #live` with `  - Added by Claude, <today>` and a "
+    "`  - Conversation: <your link>` line if you know it. Keep the open steps as `  - [ ] step` lines under it and "
+    "tick them as you go. When the work is finished, mark it done the TASKS.md way (`- [x] ~~Title~~ (date)`, a "
+    "one-line result) and drop `#live`. Don't add a card for quick questions. The tasks-md skill has the full rules."
+)
+
+
+def _tasks_file_for(cwd):
+    """The TASKS.md for this folder: in it or in a parent folder, up to the home folder."""
+    d = pathlib.Path(cwd)
+    for _ in range(6):
+        if (d / "TASKS.md").is_file():
+            return d / "TASKS.md"
+        if d == d.parent or d == pathlib.Path.home():
+            break
+        d = d.parent
+    return None
+
+
 def touch(stdin_text):
-    """Hook entry point: remember that a session in this folder was just active. Never fails loudly."""
+    """Hook entry point: remember that a session in this folder was just active. Never fails loudly.
+    The first time a session is seen in a folder with a TASKS.md, remind Claude of the live-card rule."""
     try:
         info = json.loads(stdin_text or "{}")
     except ValueError:
         info = {}
     cwd = str(info.get("cwd") or os.getcwd())
+    sid = str(info.get("session_id") or "")[:80]
     try:
         act = json.loads(ACTIVITY_FILE.read_text(encoding="utf-8")) if ACTIVITY_FILE.exists() else {}
     except ValueError:
         act = {}
+    seen = {v.get("session") for v in act.values()}
+    event = info.get("hook_event_name") or ""
+    tf = _tasks_file_for(cwd)
+    if tf and event in ("SessionStart", "UserPromptSubmit") and (event == "SessionStart" or sid not in seen):
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": event,
+                                                 "additionalContext": LIVE_RULE.format(tasks=_rel(tf.parent) + "/TASKS.md")}}))
     act[cwd] = {"at": time.time(), "session": str(info.get("session_id") or "")[:80]}
     if len(act) > 300:  # keep the file small
         act = dict(sorted(act.items(), key=lambda kv: kv[1]["at"])[-200:])
@@ -1306,6 +1336,9 @@ def render():
         "runs": {k: {x: v[x] for x in ("status", "started", "ended", "session", "result") if x in v} for k, v in _runs().items()},
         "backgroundRuns": bool(settings().get("backgroundRuns")),
         "firstRun": not settings().get("setupDone") and not _CONFIG.exists(),
+        # Claude sessions active in a project folder in the last 20 minutes (from the plugin's hook)
+        "sessions": [{"project": n, "ago": int((time.time() - la) // 60)} for n, _, pth in files()
+                     for la in [_last_active(pth.parent)] if la and time.time() - la < 1200],
         "next": [{"project": t["project"], "line": t["line"], "title": t["title"], "why": why} for t, why in next_tasks()],
         "tasks": tasks,
     }
@@ -1588,6 +1621,10 @@ TEMPLATE = r"""<!DOCTYPE html>
   .startwith b { font-size: 14px; }
   .sw-why { font-size: 12px; color: var(--soft); }
   .sw-then { font-size: 12px; color: var(--faint); margin-left: auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sess { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--soft); padding: 7px 10px; margin-bottom: 6px;
+    border: 1px dashed color-mix(in srgb, var(--claude) 45%, var(--line)); border-radius: 8px; }
+  .sess i { width: 6px; height: 6px; border-radius: 50%; background: var(--claude); animation: pulse 2s ease-in-out infinite; flex: none; }
+  .sess .muted { margin-left: auto; font-size: 11px; }
   .live { display:inline-flex; align-items:center; gap: 5px; font-size: 11px; font-weight: 600; color: var(--claude); white-space: nowrap; }
   .live i { width: 6px; height: 6px; border-radius: 50%; background: var(--claude); animation: pulse 2s ease-in-out infinite; }
   @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
@@ -2113,7 +2150,14 @@ function dateGroups(list) {
   ].map(([n, l]) => [n, l.sort(byDue)]);
 }
 // Active split into date groups with small headers (Asana-style); other columns are a plain list
+// a slim "session active" line at the top of In progress, for projects where a Claude session is working
+// right now but hasn't put up its own card yet
+function sessionChips(box, list, project) {
+  (DATA.sessions || []).filter(x => (!project || x.project === project) && !list.some(t => t.project === x.project && /#live\b/.test(t.rest)))
+    .forEach(x => box.appendChild(el("div", "sess", `<i></i><span>Claude session active${project ? "" : ` in <b>${esc(x.project)}</b>`}</span><span class="muted">${x.ago ? `${x.ago} min ago` : "now"}</span>`)));
+}
 function fillCards(box, name, list, opts) {
+  if (name === "In progress") sessionChips(box, list, opts.project);
   if (name === "Active") {
     dateGroups(list).forEach(([g, l]) => {
       if (!l.length) return;
@@ -2121,7 +2165,7 @@ function fillCards(box, name, list, opts) {
       l.forEach(t => box.appendChild(card(t, opts)));
     });
   } else list.forEach(t => box.appendChild(card(t, opts)));
-  if (!list.length) box.appendChild(el("div", "empty", "Nothing here."));
+  if (!list.length && !box.querySelector(".sess")) box.appendChild(el("div", "empty", "Nothing here."));
 }
 function toggleFold(name) {
   state.folded.has(name) ? state.folded.delete(name) : state.folded.add(name);
@@ -2193,7 +2237,7 @@ function render() {
         const list = all.filter(t => t.project === pr.name);
         const cell = el("div", "lane-cell" + (state.folded.has(n) ? " folded" : ""));
         if (state.folded.has(n)) { cell.textContent = list.length || ""; cell.onclick = () => toggleFold(n); }
-        else fill(cell, n, list, { noProject: true });
+        else fill(cell, n, list, { noProject: true, project: pr.name });
         if (section) dropTarget(cell, section);
         box.appendChild(cell);
       });
