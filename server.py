@@ -949,9 +949,9 @@ def touch(stdin_text):
             ses = {}
         cur = ses.get(sid) or {"cwd": cwd, "started": time.time(), "first": ""}
         cur["at"] = time.time()
-        if not cur.get("first") and event == "UserPromptSubmit":
-            text = re.sub(r"<[^>]+>", " ", str(info.get("prompt") or ""))  # drop wrapper tags some apps add
-            cur["first"] = " ".join(text.split())[:140]
+        cur["cwds"] = list(dict.fromkeys((cur.get("cwds") or [cur.get("cwd", cwd)]) + [cwd]))[-12:]  # every folder it worked in
+        if event == "UserPromptSubmit" and (not cur.get("first") or cur["first"].startswith(("The messages below", "@"))):
+            cur["first"] = _first_line(str(info.get("prompt") or ""))
         ses[sid] = cur
         week = time.time() - 7 * 86400
         ses = {k: v for k, v in ses.items() if v.get("at", 0) > week}
@@ -965,6 +965,38 @@ def touch(stdin_text):
     os.replace(tmp, ACTIVITY_FILE)
 
 
+def _first_line(prompt):
+    """What a session is about, from its first message. Messages relayed by a Claude project carry the person's
+    own words in <cited author="user"> blocks and a note; prefer those over the wrapper text."""
+    cited = re.findall(r'<cited[^>]*author="user"[^>]*>(.*?)</cited>', prompt, re.S)
+    note = re.findall(r"<note>(.*?)</note>", prompt, re.S)
+    msg = re.findall(r"<message[^>]*>(.*?)</message>", prompt, re.S)
+    text = (cited[-1] if cited else msg[-1] if msg else note[-1] if note else prompt)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = re.sub(r'@"[^"]*"\s*|@\S+\.(png|jpe?g|gif|pdf|md)\b\s*', "", text)  # attached files
+    return " ".join(text.split())[:140]
+
+
+def _project_for(cwds, folders):
+    """The project a session belongs to: the deepest project folder among the folders it worked in. Old paths
+    (before a folder was moved) still match by folder name, e.g. ~/SnackStudio -> …/snackstudio."""
+    best = None
+    for cwd in cwds:
+        for n, f in folders:
+            if cwd == f or cwd.startswith(f + os.sep):
+                if not best or len(f) > best[1]:
+                    best = (n, len(f))
+    if best:
+        return best[0]
+    names = {pathlib.Path(f).name.lower(): n for n, f in folders}
+    for cwd in cwds:
+        parts = pathlib.Path(cwd).parts
+        for part in reversed(parts):
+            if part.lower() in names:
+                return names[part.lower()]
+    return None
+
+
 def session_list():
     """Claude sessions per project from the hook: active ones (last 20 minutes) go in In progress, quiet ones
     from the last 7 days in Done. Shown on the board only; nothing is written to TASKS.md."""
@@ -975,8 +1007,7 @@ def session_list():
     out, now = [], time.time()
     folders = [(n, str(pth.parent)) for n, _, pth in files()]
     for sid, v in ses.items():
-        cwd = str(v.get("cwd") or "")
-        proj = next((n for n, f in sorted(folders, key=lambda x: -len(x[1])) if cwd == f or cwd.startswith(f + os.sep)), None)
+        proj = _project_for(v.get("cwds") or [str(v.get("cwd") or "")], folders)
         if not proj or not v.get("first"):
             continue
         out.append({"project": proj, "first": v["first"], "ago": int((now - v.get("at", now)) // 60),
@@ -984,12 +1015,22 @@ def session_list():
                     "ended": datetime.datetime.fromtimestamp(v.get("at", now)).strftime("%Y-%m-%d")})
     have = {x["project"] for x in out if x["active"]}
     for n, f in folders:  # sessions the hook saw before it saved first messages: a plain row
-        la = _last_active(f)
+        la = _last_active(f) or _last_active_by_name(pathlib.Path(f).name)
         if n not in have and la and now - la < 1200:
             out.append({"project": n, "first": "Claude session", "ago": int((now - la) // 60), "active": True,
                         "ended": datetime.date.today().isoformat()})
     out.sort(key=lambda x: x["ago"])
     return out
+
+
+def _last_active_by_name(name):
+    """Activity in an old copy of a moved folder, matched by folder name (case-insensitive)."""
+    try:
+        act = json.loads(ACTIVITY_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    times = [v.get("at", 0) for k, v in act.items() if any(p.lower() == name.lower() for p in pathlib.Path(k).parts)]
+    return max(times) if times else None
 
 
 def _last_active(folder):
