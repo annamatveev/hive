@@ -1121,8 +1121,9 @@ TEMPLATE = r"""<!DOCTYPE html>
   /* today strip */
   .strip { margin-top: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 10px 12px 4px; box-shadow: var(--shadow); }
   .strip h3 { margin: 0 0 8px; font-size: 12px; font-weight: 650; display:flex; gap: 8px; align-items:center; }
-  .strip h3 .pill { font-weight: 600; font-size: 11px; border-radius: 999px; padding: 1px 8px; }
-  .pill.warn { background: var(--warn-soft); color: var(--warn); } .pill.ok { background: var(--ok-soft); color: var(--ok); } .pill.acc { background: var(--accent-soft); color: var(--accent); }
+  /* small count chips next to "Today" (not .pill: that name is the menu buttons in the popup) */
+  .strip h3 .tag { display: inline-block; font-weight: 600; font-size: 11px; line-height: 18px; border-radius: 999px; padding: 0 8px; }
+  .tag.warn { background: var(--warn-soft); color: var(--warn); } .tag.ok { background: var(--ok-soft); color: var(--ok); } .tag.acc { background: var(--accent-soft); color: var(--accent); }
   .strip-row { display:flex; gap: 8px; overflow-x: auto; padding-bottom: 8px; }
   .strip-row .task { flex: 0 0 var(--cardw); width: var(--cardw); min-width: 0; margin: 0; }
   .strip-empty { color: var(--faint); font-size: 12.5px; padding: 0 0 8px; }
@@ -1749,11 +1750,11 @@ function renderStrip(dg, open) {
     const pk = DATA.next[0];
     const st = el("div", "startwith", `<span class="sw-label">Start with</span><b>${esc(pk.title)}</b><span class="sw-why">${esc(pk.project)} · ${esc(pk.why)}</span>${
       DATA.next.length > 1 ? `<span class="sw-then">then ${DATA.next.slice(1).map(x => esc(x.title)).join(", ")}</span>` : ""}`);
-    st.title = "Jump to it (N)"; st.onclick = () => jumpTo(t0);
+    st.setAttribute("aria-label", "Jump to it (N)"); st.onclick = () => jumpTo(t0);
     s.appendChild(st);
   }
-  s.appendChild(el("h3", "", `Today${dg["Overdue"].length ? ` <span class="pill warn">${dg["Overdue"].length} overdue</span>` : ""}${
-    dg["Today"].length ? ` <span class="pill ok">${dg["Today"].length} due today</span>` : ""}${quick.length ? ` <span class="pill acc">⚡ ${quick.length} quick</span>` : ""}`));
+  s.appendChild(el("h3", "", `Today${dg["Overdue"].length ? ` <span class="tag warn">${dg["Overdue"].length} overdue</span>` : ""}${
+    dg["Today"].length ? ` <span class="tag ok">${dg["Today"].length} due today</span>` : ""}${quick.length ? ` <span class="tag acc">⚡ ${quick.length} quick</span>` : ""}`));
   const row = el("div", "strip-row");
   [...urgent, ...quick].forEach(t => row.appendChild(card(t, { strip: true })));
   if (!urgent.length && !quick.length) s.appendChild(el("div", "strip-empty", "Nothing due today and no quick ones. Nice."));
