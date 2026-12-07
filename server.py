@@ -971,10 +971,18 @@ def _first_line(prompt):
     cited = re.findall(r'<cited[^>]*author="user"[^>]*>(.*?)</cited>', prompt, re.S)
     note = re.findall(r"<note>(.*?)</note>", prompt, re.S)
     msg = re.findall(r"<message[^>]*>(.*?)</message>", prompt, re.S)
-    text = (cited[-1] if cited else msg[-1] if msg else note[-1] if note else prompt)
+    if cited:
+        text = cited[-1]
+    elif msg:
+        text = msg[-1]
+    elif note:  # a brief from the coordinator: its first sentence says what the thread is for
+        text = re.split(r"(?<=[.!?])\s", " ".join(note[-1].split()), maxsplit=1)[0]
+        text = re.sub(r"\s*\((attached|see attached)[^)]*\)", "", text)
+    else:
+        text = prompt
     text = re.sub(r"<[^>]+>", " ", text)
     text = re.sub(r'@"[^"]*"\s*|@\S+\.(png|jpe?g|gif|pdf|md)\b\s*', "", text)  # attached files
-    return " ".join(text.split())[:140]
+    return " ".join(text.split())[:220]
 
 
 def _project_for(cwds, folders):
@@ -1707,13 +1715,15 @@ TEMPLATE = r"""<!DOCTYPE html>
   .startwith b { font-size: 14px; }
   .sw-why { font-size: 12px; color: var(--soft); }
   .sw-then { font-size: 12px; color: var(--faint); margin-left: auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sess { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--soft); padding: 7px 10px; margin-bottom: 6px;
-    border: 1px dashed color-mix(in srgb, var(--claude) 45%, var(--line)); border-radius: 8px; }
-  .sess i { width: 6px; height: 6px; border-radius: 50%; background: var(--claude); animation: pulse 2s ease-in-out infinite; flex: none; }
-  .sess .muted { margin-left: auto; font-size: 11px; flex: none; padding-left: 6px; }
-  .sess-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; color: var(--ink); }
-  .sess.quiet { border-style: solid; border-color: var(--line); opacity: .75; }
-  .sess.quiet .sess-t { color: var(--soft); }
+  /* live session rows: card-sized and readable, but dashed so they read as "from a session", not a task in the file */
+  .sess { padding: 10px 12px; margin-bottom: 7px; border: 1px dashed color-mix(in srgb, var(--claude) 50%, var(--line)); border-radius: var(--r);
+    background: color-mix(in srgb, var(--surface) 70%, transparent); }
+  .sess-t { font-size: 13.5px; font-weight: 550; line-height: 1.35; color: var(--ink); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .sess-m { display: flex; align-items: center; gap: 6px; margin-top: 7px; font-size: 11.5px; color: var(--claude); font-weight: 600; }
+  .sess-m i { width: 6px; height: 6px; border-radius: 50%; background: var(--claude); animation: pulse 2s ease-in-out infinite; flex: none; }
+  .sess-m .muted { margin-left: auto; font-weight: 500; color: var(--faint); }
+  .sess.quiet { border-style: solid; border-color: var(--line); }
+  .sess.quiet .sess-t { color: var(--soft); } .sess.quiet .sess-m { color: var(--faint); }
   .live { display:inline-flex; align-items:center; gap: 5px; font-size: 11px; font-weight: 600; color: var(--claude); white-space: nowrap; }
   .live i { width: 6px; height: 6px; border-radius: 50%; background: var(--claude); animation: pulse 2s ease-in-out infinite; }
   @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
@@ -2246,8 +2256,9 @@ function sessionChips(box, list, project, done) {
   (DATA.sessions || []).filter(x => x.active === !done && (!project || x.project === project)
       && (done || !list.some(t => t.project === x.project && /#live\b/.test(t.rest))))
     .slice(0, done ? 5 : 3)
-    .forEach(x => box.appendChild(el("div", "sess" + (done ? " quiet" : ""), `${done ? "" : "<i></i>"}<span class="sess-t" title="${esc(x.first)}">${esc(x.first)}</span><span class="muted">${
-      project ? "" : esc(x.project) + " · "}${done ? (x.ago < 1440 ? "today" : fmt(parse(x.ended))) : x.ago ? `${x.ago} min ago` : "now"}</span>`)));
+    .forEach(x => box.appendChild(el("div", "sess" + (done ? " quiet" : ""),
+      `<div class="sess-t">${esc(x.first)}</div><div class="sess-m">${done ? "" : "<i></i>"}<span>${done ? "Session ended" : "Live session"}</span><span class="muted">${
+      project ? "" : esc(x.project) + " · "}${done ? (x.ago < 1440 ? "today" : fmt(parse(x.ended))) : x.ago ? `${x.ago} min ago` : "now"}</span></div>`)));
 }
 function fillCards(box, name, list, opts) {
   if (name === "In progress") sessionChips(box, list, opts.project, false);
