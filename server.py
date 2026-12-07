@@ -1729,6 +1729,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   .flag { font-size: 10.5px; font-weight: 600; border-radius: 5px; padding: 1px 6px; white-space: nowrap; }
   .flag.stale { color: var(--amber); background: color-mix(in srgb, var(--amber) 14%, transparent); }
   .quick, .bell { font-size: 11.5px; }
+  .donetag { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--ok); font-weight: 500; white-space: nowrap; }
   .flag.steps { color: var(--soft); background: var(--col); } .flag.steps.all { color: var(--ok); background: var(--ok-soft); }
   .flag.block { color: var(--warn); background: var(--warn-soft); }
   .flag.paused { color: var(--slate); background: color-mix(in srgb, var(--slate) 14%, transparent); }
@@ -2194,8 +2195,9 @@ function card(t, opts = {}) {
   if (n === 0 && !t.done) c.classList.add("today");
   c.style.setProperty("--c", t.colour);
   let when = "";
-  if (t.done && t.doneOn) when = `done ${fmt(parse(t.doneOn))}`;
-  else if (t.due) when = `${fmt(parse(t.due))}${t.end ? "–" + fmt(parse(t.end)) : ""} · ${rel(n)}`;
+  const doneTag = t.done && t.doneOn ? (() => { const n = diff(t.doneOn);
+    return `<span class="donetag"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Done · ${n === 0 ? "today" : n === -1 ? "yesterday" : fmt(parse(t.doneOn))}</span>`; })() : "";
+  if (!t.done && t.due) when = `${fmt(parse(t.due))}${t.end ? "–" + fmt(parse(t.end)) : ""} · ${rel(n)}`;
   const extra = t.rest.replace(OWNER_STRIP, "");
   const more = [];
   if (t.since) more.push(`<li>Since ${fmt(parse(t.since))} (${-diff(t.since)} days)</li>`);
@@ -2231,7 +2233,7 @@ function card(t, opts = {}) {
       false ? `<span class="when add-date" title="Add date" aria-label="Add date"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2" y="3" width="12" height="11" rx="2"/><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3"/></svg></span>` : ""}${
       sched ? `<span class="bell" title="Scheduled for that day">🔔</span>` : ""}${
       steps}${pause ? `<span class="flag paused" title="${esc(pause)}">⏸ paused</span>` : ""}${t.blocked ? `<span class="flag block" title="Waiting for: ${esc(t.blockedBy)}">⛔ blocked</span>` : ""}${
-      stuck ? `<span class="flag stale" title="In ${esc(t.section)} for ${stuck} days">${stuck}d in ${t.section === "In Progress" ? "progress" : "waiting"}</span>` : ""}${when ? `<span class="when">${when}</span>` : ""}${
+      stuck ? `<span class="flag stale" title="In ${esc(t.section)} for ${stuck} days">${stuck}d in ${t.section === "In Progress" ? "progress" : "waiting"}</span>` : ""}${doneTag}${when ? `<span class="when">${when}</span>` : ""}${
       opts.noProject ? "" : `<span class="proj">${esc(t.project)}</span>`}${
       ""}</div>${opts.modal ? "" : `<div class="tools">${t.done || t.archived ? "" : `<a href="#" role="button" class="tb resolve" data-tip="Done" aria-label="Mark done"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3L13 4.5"/></svg></a>`}${
       t.archived ? "" : `<a href="#" role="button" class="tb expand" data-tip="Details" aria-label="Details"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/></svg></a>`}${
