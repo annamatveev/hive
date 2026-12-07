@@ -2409,12 +2409,14 @@ function render() {
       const shut = state.collapsed.has(pr.name);
       const ln = el("div", "lane-name" + (shut ? " shut" : ""), `<div><button class="lane-tog" type="button" aria-label="${shut ? "Expand" : "Collapse"} ${esc(pr.name)}" aria-expanded="${!shut}"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button><span class="dot" style="background:${pr.colour}"></span>${esc(pr.name)}${shut ? "" : `<br>${openBtn(pr.name)}`}</div>`);
       // the arrow, or anywhere on the project name (not its Open link), folds or opens the row
-      ln.querySelector("div").onclick = e => { if (e.target.closest("a")) return; shut ? state.collapsed.delete(pr.name) : state.collapsed.add(pr.name); render(); };
+      ln.querySelector("div").onclick = e => { if (e.target.closest("a")) return; toggleLane(pr.name); };
+      ln.dataset.lane = pr.name;
       box.appendChild(ln);
       shown.forEach(([n, all, , section]) => {
         const list = all.filter(t => t.project === pr.name);
         const cell = el("div", "lane-cell" + (state.folded.has(n) ? " folded" : "") + (shut ? " shut" : ""));
-        if (shut) { cell.textContent = list.length ? `${list.length} task${list.length > 1 ? "s" : ""}` : ""; cell.onclick = () => { state.collapsed.delete(pr.name); render(); }; }
+        cell.dataset.lane = pr.name;
+        if (shut) { cell.textContent = list.length ? `${list.length} task${list.length > 1 ? "s" : ""}` : ""; cell.onclick = () => toggleLane(pr.name); }
         else if (state.folded.has(n)) { cell.textContent = list.length || ""; cell.onclick = () => toggleFold(n); }
         else fill(cell, n, list, { noProject: true, project: pr.name });
         if (section) dropTarget(cell, section);
@@ -2459,6 +2461,23 @@ function renderStrip(dg, open) {
   if (!urgent.length && !quick.length) s.appendChild(el("div", "strip-empty", "Nothing due today and no quick ones. Nice."));
   else s.appendChild(row);
   box.appendChild(s);
+}
+// fold or open a project row with a short slide (skipped if the system asks for less motion)
+function toggleLane(name) {
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const cells = () => [...document.querySelectorAll(`#groups [data-lane="${CSS.escape(name)}"]`)];
+  const opening = state.collapsed.has(name);
+  if (calm) { opening ? state.collapsed.delete(name) : state.collapsed.add(name); render(); return; }
+  if (!opening) {  // closing: shrink the row first, then redraw it folded
+    const anims = cells().map(c => { c.style.overflow = "hidden";
+      return c.animate([{ height: c.offsetHeight + "px", opacity: 1 }, { height: "34px", opacity: .35 }], { duration: 200, easing: "cubic-bezier(.4,0,.2,1)", fill: "forwards" }); });
+    Promise.all(anims.map(a => a.finished)).then(() => { state.collapsed.add(name); render(); });
+  } else {  // opening: redraw it open, then grow it from the folded height
+    state.collapsed.delete(name); render();
+    cells().forEach(c => { const h = c.offsetHeight; c.style.overflow = "hidden";
+      c.animate([{ height: "34px", opacity: .35 }, { height: h + "px", opacity: 1 }], { duration: 240, easing: "cubic-bezier(.2,0,0,1)" })
+        .finished.then(() => { c.style.overflow = ""; }); });
+  }
 }
 function lanesOn() { return state.lanes === "project" && ["status", "date"].includes(state.cols); }
 
