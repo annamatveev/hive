@@ -2471,7 +2471,10 @@ function toggleLane(name) {
   if (!opening) {  // closing: shrink the row first, then redraw it folded
     const anims = cells().map(c => { c.style.overflow = "hidden";
       return c.animate([{ height: c.offsetHeight + "px", opacity: 1 }, { height: "34px", opacity: .35 }], { duration: 200, easing: "cubic-bezier(.4,0,.2,1)", fill: "forwards" }); });
-    Promise.all(anims.map(a => a.finished)).then(() => { state.collapsed.add(name); render(); });
+    let done = false;
+    const finish = () => { if (done) return; done = true; state.collapsed.add(name); render(); };
+    Promise.all(anims.map(a => a.finished)).then(finish);
+    setTimeout(finish, 260);  // never wait on the animation (a hidden tab may pause it)
   } else {  // opening: redraw it open, then grow it from the folded height
     state.collapsed.delete(name); render();
     cells().forEach(c => { const h = c.offsetHeight; c.style.overflow = "hidden";
