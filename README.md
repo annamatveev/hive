@@ -38,6 +38,9 @@ with one click. It runs on your own computer and reads plain files, so nothing l
   (marked `#live`) and keeps its open steps as a checklist. If the session goes quiet for 6 hours with steps
   left, Hive turns the card into a "Complete: …" to-do, so nothing is forgotten. A small plugin hook records
   only when each folder's session was last active.
+- **Files stay small:** done tasks move to `TASKS-done.md` after a week, at most 3 "Complete: …" leftovers
+  stay per project (older ones fold into one "Leftovers" card), and a 🧹 tidy bar flags duplicate or
+  long-stuck cards with one-click fixes (`/hive check` lists them too).
 - Drop a card into **In progress** and Hive offers to start work: your tasks open a Claude session with the
   task typed in, ready to send. Claude's own tasks can run **in the background** (opt-in: put
   `{"backgroundRuns": true}` in `~/.hive/settings.json`). Hive asks each time, Claude may read and edit files in

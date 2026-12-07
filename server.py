@@ -250,6 +250,42 @@ def _blocked_by(text):
     return m.group(1).strip(" .*~") if m else ""
 
 
+def tidy_findings(tasks):
+    """Cards worth a look: the same open task twice in one project, or stuck for more than 14 days."""
+    out, seen = [], {}
+    today = datetime.date.today()
+    for t in tasks:
+        if t["done"] or t.get("archived"):
+            continue
+        key = (t["project"], re.sub(r"\W+", " ", t["title"].lower()).strip())
+        if key in seen:
+            out.append({"kind": "duplicate", "project": t["project"], "line": t["line"], "raw": t["raw"], "title": t["title"],
+                        "why": f'same as another open task in {t["project"]}'})
+        else:
+            seen[key] = t
+        if t["section"] in ("In Progress", "Waiting On"):
+            since = t.get("since") or t.get("inSectionSince")
+            if since and (today - datetime.date.fromisoformat(since)).days > 14:
+                out.append({"kind": "stale", "project": t["project"], "line": t["line"], "raw": t["raw"], "title": t["title"],
+                            "why": f'{(today - datetime.date.fromisoformat(since)).days} days in {t["section"]}'})
+    return out
+
+
+def delete_task(project, line, raw):
+    """Remove one task block (used to clear a duplicate). Undoable."""
+    path = next((p for n, _, p in files() if n == project), None)
+    if path is None or not path.exists():
+        raise ValueError(f"no TASKS.md for {project!r}")
+    text, lines, line = _locate(path, line, raw)
+    end = line + 1
+    while end < len(lines) and lines[end].startswith("  "):
+        end += 1
+    title = re.sub(r"[*~]", "", lines[line][6:]).split(" - ")[0].strip()
+    del lines[line:end]
+    _record([(path, text, "\n".join(lines))], f'removed "{title}"')
+    return f'Removed "{title}"'
+
+
 def check_file(name, path):
     """Lines Hive can't read the way the writer probably meant. Returns [(line number, text, why)]."""
     out, section, seen_task = [], None, False
@@ -864,11 +900,90 @@ def sweep_live(now=None):
     return changed
 
 
+def _record(changes, label):
+    """Write files and push one undo step. changes: [(path, before, after)]"""
+    with UNDO_LOCK:
+        for path, _, new in changes:
+            _write(path, new)
+        stack = _undo_stack()[-29:]
+        stack.append({"files": [{"path": str(pth), "before": b, "after": a} for pth, b, a in changes], "label": label})
+        UNDO_FILE.write_text(json.dumps(stack), encoding="utf-8")
+
+
+def archive_done(days=7):
+    """Move Done items finished more than `days` ago from TASKS.md to TASKS-done.md (newest first)."""
+    moved = 0
+    cutoff = datetime.date.today() - datetime.timedelta(days=days)
+    for name, _, path in files():
+        if not path.exists():
+            continue
+        text = path.read_text(encoding="utf-8")
+        lines = text.split("\n")
+        old = [t for t in parse_file(name, "", path, datetime.date.today())
+               if t["section"] == "Done" and t["doneOn"] and datetime.date.fromisoformat(t["doneOn"]) < cutoff]
+        if not old:
+            continue
+        blocks = []
+        for t in sorted(old, key=lambda x: -x["line"]):  # bottom up, so line numbers stay right
+            end = t["line"] + 1
+            while end < len(lines) and lines[end].startswith("  "):
+                end += 1
+            blocks.insert(0, lines[t["line"]:end])
+            del lines[t["line"]:end]
+        arch = path.with_name(ARCHIVE)
+        atext = arch.read_text(encoding="utf-8") if arch.exists() else "# Done (older)\n\nFinished tasks moved here from TASKS.md after a week.\n\n## Done\n"
+        alines = atext.split("\n")
+        for b in reversed(blocks):
+            alines = _insert_block(alines, b, "Done")
+        _record([(path, text, "\n".join(lines)), (arch, atext, "\n".join(alines))], f"archived {len(old)} done task(s) in {name}")
+        moved += len(old)
+    return moved
+
+
+MAX_LEFTOVERS = 3
+
+
+def merge_leftovers(path, name):
+    """Keep at most MAX_LEFTOVERS 'Complete: …' cards in Active; fold the oldest extras into one 'Leftovers' card."""
+    today = datetime.date.today()
+    ts = parse_file(name, "", path, today)
+    comp = [t for t in ts if not t["done"] and t["section"] == "Active" and t["title"].startswith("Complete: ")]
+    if len(comp) <= MAX_LEFTOVERS:
+        return False
+    extra = sorted(comp, key=lambda t: t["line"])[: len(comp) - MAX_LEFTOVERS]
+    text = path.read_text(encoding="utf-8")
+    lines = text.split("\n")
+    items = []
+    for t in sorted(extra, key=lambda x: -x["line"]):
+        left = [c["text"] for c in t["checks"] if not c["done"]]
+        items.insert(0, f"  - [ ] {t['title'][len('Complete: '):]}" + (f": {'; '.join(left)}"[:200] if left else ""))
+        end = t["line"] + 1
+        while end < len(lines) and lines[end].startswith("  "):
+            end += 1
+        del lines[t["line"]:end]
+    lv = next((i for i, l in enumerate(lines) if re.match(r"^- \[ \] \*\*Leftovers\*\*", l)), None)
+    if lv is None:
+        lines = _insert_block(lines, [f"- [ ] **Leftovers** - {OWNERS[0]} + Claude",
+                                      f"  - Added by Claude, {today.isoformat()}",
+                                      "  - Older unfinished work from quiet sessions. Tick what's done, delete what's not needed."] + items, "Active")
+    else:
+        end = lv + 1
+        while end < len(lines) and lines[end].startswith("  "):
+            end += 1
+        lines[end:end] = items
+    _record([(path, text, "\n".join(lines))], f"merged {len(extra)} leftover(s) in {name}")
+    return True
+
+
 def _sweeper():
     while True:
         try:
             while sweep_live():
                 pass
+            for name, _, path in files():
+                if path.exists():
+                    merge_leftovers(path, name)
+            archive_done()
         except Exception as e:  # never let a bad file stop the board
             print(f"live-card check failed: {e}", flush=True)
         time.sleep(600)
@@ -1117,6 +1232,7 @@ def render():
         "missing": missing,
         "owners": OWNERS,
         "warnings": warnings,
+        "tidy": tidy_findings(tasks),
         "runs": {k: {x: v[x] for x in ("status", "started", "ended", "session", "result") if x in v} for k, v in _runs().items()},
         "backgroundRuns": bool(settings().get("backgroundRuns")),
         "next": [{"project": t["project"], "line": t["line"], "title": t["title"], "why": why} for t, why in next_tasks()],
@@ -1166,13 +1282,15 @@ class Handler(BaseHTTPRequestHandler):
         ok_origins = {f"http://localhost:{port}", f"http://127.0.0.1:{port}"}
         if host not in ("localhost", "127.0.0.1") or origin not in ok_origins \
                 or not (self.headers.get("Content-Type") or "").startswith("application/json") \
-                or self.path not in ("/move", "/undo", "/add", "/edit", "/update", "/run"):
+                or self.path not in ("/move", "/undo", "/add", "/edit", "/update", "/run", "/delete"):
             self.send_error(403)
             return
         try:
             req = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 100_000)) or b"{}")
             if self.path == "/undo":
                 msg = undo_last()
+            elif self.path == "/delete":
+                msg = delete_task(str(req["project"]), int(req["line"]), str(req["raw"]))
             elif self.path == "/run":
                 msg = start_run(str(req["project"]), int(req["line"]), str(req["raw"]))
             elif self.path == "/update":
@@ -1247,6 +1365,9 @@ def main():
                 for n, txt, why in check_file(name, p):
                     found = True
                     print(f"{p}:{n}: {why}\n    {txt}")
+        for f in tidy_findings(all_tasks()):
+            found = True
+            print(f"{f['project']}: {f['title']} ({f['why']}) — {'remove the duplicate' if f['kind'] == 'duplicate' else 'move it to Someday or finish it'}")
         print("" if found else "All TASKS.md files look fine.")
         return
     port = int(os.environ.get("TASKS_PORT", "8765"))
@@ -1380,6 +1501,8 @@ TEMPLATE = r"""<!DOCTYPE html>
   .task.blocked { opacity: .62; } .task.blocked:hover { opacity: 1; }
   .details li + li { margin-top: 2px; } .details li.check.ok { color: var(--faint); text-decoration: line-through; }
   .warnbar { margin-top: 12px; border: 1px solid color-mix(in srgb, var(--amber) 40%, var(--line)); background: color-mix(in srgb, var(--amber) 8%, var(--surface)); border-radius: 10px; padding: 8px 12px; font-size: 12.5px; color: var(--soft); }
+  .warnbar.tidy summary { color: var(--soft); }
+  .warnbar li .tool-btn { padding: 2px 8px; font-size: 11.5px; margin-left: 6px; }
   .warnbar summary { cursor: pointer; color: var(--amber); font-weight: 600; }
   .warnbar ul { margin: 6px 0 2px; padding-left: 18px; } .warnbar code { font-size: 11.5px; color: var(--ink); }
   .tool-btn { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 5px 11px; font-size: 12.5px; cursor: pointer; color: var(--ink); }
@@ -2286,10 +2409,27 @@ document.getElementById("reportbtn").onclick = async () => {
     toast("Report downloaded.");
   } catch (e) { toast("Couldn't reach the server."); }
 };
+// cards worth tidying: duplicates (remove) and long-stuck ones (move to Someday), one click each
+if (DATA.tidy.length) {
+  const box = el("details", "warnbar tidy");
+  box.innerHTML = `<summary>🧹 ${DATA.tidy.length} card${DATA.tidy.length > 1 ? "s" : ""} to tidy</summary><ul></ul>`;
+  DATA.tidy.forEach(f => {
+    const li = el("li", "", `${esc(f.project)}: <b>${esc(f.title)}</b> <span class="muted">(${esc(f.why)})</span> `);
+    const b = el("button", "tool-btn", f.kind === "duplicate" ? "Remove duplicate" : "Move to Someday");
+    b.onclick = async () => {
+      const r = await fetch(f.kind === "duplicate" ? "/delete" : "/move", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ project: f.project, line: f.line, raw: f.raw, to: "Someday" }) });
+      const msg = await r.text();
+      if (r.ok) { sessionStorage.setItem("toast", `${msg}. Press ${UNDO_KEY} to undo.`); location.reload(); } else toast(msg);
+    };
+    li.appendChild(b); box.querySelector("ul").appendChild(li);
+  });
+  document.getElementById("warn").appendChild(box);
+}
 // lines Hive couldn't read, so nothing silently disappears from the board
 if (DATA.warnings.length) {
-  document.getElementById("warn").innerHTML = `<details class="warnbar"><summary>⚠ ${DATA.warnings.length} line${DATA.warnings.length > 1 ? "s" : ""} in your TASKS.md files can't be shown</summary><ul>${
-    DATA.warnings.map(w => `<li>${esc(w.project)}, line ${w.line}: ${esc(w.why)}<br><code>${esc(w.text)}</code></li>`).join("")}</ul></details>`;
+  document.getElementById("warn").insertAdjacentHTML("afterbegin", `<details class="warnbar"><summary>⚠ ${DATA.warnings.length} line${DATA.warnings.length > 1 ? "s" : ""} in your TASKS.md files can't be shown</summary><ul>${
+    DATA.warnings.map(w => `<li>${esc(w.project)}, line ${w.line}: ${esc(w.why)}<br><code>${esc(w.text)}</code></li>`).join("")}</ul></details>`);
 }
 function runSearch() {
   const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);

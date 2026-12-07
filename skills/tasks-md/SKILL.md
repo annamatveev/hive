@@ -13,8 +13,8 @@ Keep this format so the board shows each task in the right place.
 - `## In Progress`: being worked on right now.
 - `## Waiting On`: blocked on someone or something outside.
 - `## Someday`: later, no date.
-- `## Done`: finished. Move items older than about a week to `TASKS-done.md` in the same folder
-  (same format, under `## Done`, newest first) instead of deleting them, so they stay searchable on the board.
+- `## Done`: finished. The Hive board moves items older than a week to `TASKS-done.md` by itself, so
+  you don't need to clear Done. Never delete finished tasks.
 
 ## A task line
 `- [ ] **Short task title** - Owner, due Dec 9`
@@ -43,8 +43,10 @@ Keep this format so the board shows each task in the right place.
    One line, plain words. The board marks the card ⏸ paused.
 
 ## Live work in a session
-When a session starts real work in a project folder that has a TASKS.md (not a quick question), make sure
-one card in `## In Progress` stands for it, so the user sees it on the board:
+When a session starts real work in a project folder that has a TASKS.md, make sure exactly one card in
+`## In Progress` stands for it, so the user sees it on the board. Skip it for quick questions, one-off
+answers and anything that takes less than about 10 minutes: only add the card once the work clearly has
+several steps. Keep the card's title to one short line; everything else goes in its sub-bullets.
 1. If the work matches an existing task, move that one to In Progress. Otherwise add a new one there:
    `- [ ] **<what you're doing, in a few words>** - Claude #live` (or the user's name + Claude if they're
    doing it with you), with `  - Added by Claude, YYYY-MM-DD` and a Conversation link if you know it.
@@ -53,7 +55,8 @@ one card in `## In Progress` stands for it, so the user sees it on the board:
    end of each reply where work is still open, so it always says what's left.
 3. When the work is done: mark the card done the usual way (one-line result, moved to Done) and remove `#live`.
 4. If the session goes quiet for 6 hours with steps still open, the Hive board turns the card into a
-   `Complete: …` to-do in Active by itself, so nothing is forgotten. You don't need to do anything for that.
+   `Complete: …` to-do in Active by itself (at most 3 per project; older ones fold into one `Leftovers`
+   card). You don't need to do anything for that, and don't add separate tasks for each open step.
 
 ## When you pick up a task
 Read its sub-bullets first, especially the latest `Paused ...` note: it says what was done, what was
