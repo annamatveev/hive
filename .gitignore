@@ -5,3 +5,5 @@ __pycache__/
 .undo.json
 *.tmp
 .seen.json
+TASKS.md
+TASKS-done.md
