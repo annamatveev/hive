@@ -12,12 +12,14 @@ Hive puts every project's `TASKS.md` on one live board. Claude writes and update
 works; you see them all in one place, drag them between columns, and jump into the right project
 with one click. It runs on your own computer and reads plain files, so nothing leaves your machine.
 
+<p align="center"><a href="https://annamatveev.github.io/hive/"><b>Website and live demo</b></a></p>
+
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/board-dark.png">
-  <img src="docs/board-light.png" alt="Hive board: tasks from three projects in status columns, one row per project, with a Today strip on top">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/hive-demo-dark.gif">
+  <img src="docs/hive-demo-light.gif" alt="Hive board demo: adding a task, dragging a card to In progress, showing only Claude's tasks, and searching every task">
 </picture>
 
-<sub>Demo data. Light and dark follow your system.</sub>
+<sub>Demo data: add a task, drag it to In progress, filter by who, search. Light and dark follow your system. <a href="https://annamatveev.github.io/hive/#demo">Try it in your browser.</a></sub>
 
 - Finds every `TASKS.md` one or two folders inside your home folder by itself.
 - Columns by status, date or project, with optional swimlanes per project.
