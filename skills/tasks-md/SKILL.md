@@ -46,7 +46,8 @@ Keep this format so the board shows each task in the right place.
 When a session starts real work in a project folder that has a TASKS.md, make sure exactly one card in
 `## In Progress` stands for it, so the user sees it on the board. Skip it for quick questions, one-off
 answers and anything that takes less than about 10 minutes: only add the card once the work clearly has
-several steps. Keep the card's title to one short line; everything else goes in its sub-bullets.
+several steps. Keep the card's title to one short line; everything else goes in its sub-bullets. If you are a thread in a Claude project, use your thread's title as
+the card's title, so the board matches what the user sees in the Claude app.
 1. If the work matches an existing task, move that one to In Progress. Otherwise add a new one there:
    `- [ ] **<what you're doing, in a few words>** - Claude #live` (or the user's name + Claude if they're
    doing it with you), with `  - Added by Claude, YYYY-MM-DD` and a Conversation link if you know it.

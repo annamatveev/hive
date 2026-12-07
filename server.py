@@ -907,7 +907,8 @@ LIVE_RULE = (
     "`  - Conversation: <your link>` line if you know it. Keep the open steps as `  - [ ] step` lines under it and "
     "tick them as you go. If you finish part of any task (one of several posts, pages, steps), tick that step, adding a "
     "checklist if it has none, so the board shows progress. When the work is finished, mark it done the TASKS.md way (`- [x] ~~Title~~ (date)`, a "
-    "one-line result) and drop `#live`. Don't add a card for quick questions. The tasks-md skill has the full rules."
+    "one-line result) and drop `#live`. If you are a thread in a Claude project, use your thread's title as the card's "
+    "title, so the board matches what the user sees in the Claude app. Don't add a card for quick questions. The tasks-md skill has the full rules."
 )
 
 
@@ -1067,6 +1068,26 @@ def _project_for(cwds, folders):
 
 
 _guess = {}  # session id -> (time, project) from the files it touched
+_titles = {"at": 0.0, "map": {}}
+
+
+def _app_titles():
+    """Session titles as the Claude desktop app shows them (its own session records on this Mac), by CLI
+    session id. Threads that belong to a Claude project are left out: their title lives on claude.ai only."""
+    if time.time() - _titles["at"] < 60:
+        return _titles["map"]
+    out = {}
+    base = pathlib.Path.home() / "Library/Application Support/Claude/claude-code-sessions"
+    for f in base.glob("*/*/local_*.json") if base.is_dir() else []:
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        sid, title = d.get("cliSessionId"), d.get("title")
+        if sid and title and not (d.get("remoteControlSpawn") or {}).get("projectThreadChild"):
+            out[sid] = {"title": str(title)[:160], "archived": bool(d.get("isArchived"))}
+    _titles.update(at=time.time(), map=out)
+    return out
 
 
 def _project_from_transcript(sid, v, folders):
@@ -1129,7 +1150,10 @@ def session_list():
         else:
             kind = "done"  # it replied with finished work, or we can't tell: not your turn
         active = kind != "done"
-        out.append({"project": proj, "first": v.get("last") or v["first"], "ago": int((now - v.get("at", now)) // 60), "sid": sid,
+        app = _app_titles().get(sid) or {}
+        if app.get("archived"):
+            kind, active = "done", False
+        out.append({"project": proj, "first": app.get("title") or v.get("last") or v["first"], "ago": int((now - v.get("at", now)) // 60), "sid": sid,
                     "link": v.get("link") or "", "state": state, "kind": kind,
                     "active": active,
                     "ended": datetime.datetime.fromtimestamp(v.get("at", now)).strftime("%Y-%m-%d")})
