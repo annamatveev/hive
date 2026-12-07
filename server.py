@@ -952,6 +952,8 @@ def touch(stdin_text):
         cur["at"] = time.time()
         # working while Claude handles a message; idle once it has replied; ended when the session closes
         cur["state"] = {"UserPromptSubmit": "working", "Stop": "idle", "SessionEnd": "ended"}.get(event, cur.get("state", ""))
+        if event == "Stop":  # does Claude's last reply need you (a question, a decision, a step for you)?
+            cur["needsYou"] = _reply_needs_you(str(info.get("transcript_path") or ""))
         cur["cwds"] = list(dict.fromkeys((cur.get("cwds") or [cur.get("cwd", cwd)]) + [cwd]))[-12:]  # every folder it worked in
         pr = str(info.get("prompt") or "")
         pm, tm = re.search(r'<project id="(chan_[A-Za-z0-9]+)"', pr), re.search(r'<thread ts="(cmsg_[A-Za-z0-9]+)"', pr)
@@ -970,6 +972,52 @@ def touch(stdin_text):
     tmp = ACTIVITY_FILE.with_name("activity.json.tmp")
     tmp.write_text(json.dumps(act), encoding="utf-8")
     os.replace(tmp, ACTIVITY_FILE)
+
+
+ASK_RE = re.compile(r"\b(want me to|should i|shall i|which (one|option|do you)|do you want|can you|could you|"
+                    r"please (confirm|approve|send|tell|check|reply|pick|choose|sign)|your (yes|ok|okay|call|answer|go-ahead)|"
+                    r"let me know|waiting (on|for) you|needs? your|over to you|your turn)\b", re.I)
+
+
+def _reply_needs_you(transcript_path):
+    """Look at the end of the session's transcript: True if Claude's last reply asks you something or needs
+    your action, False if it just reported finished work (or you stopped it)."""
+    try:
+        pth = pathlib.Path(transcript_path)
+        with open(pth, "rb") as fh:
+            fh.seek(max(0, pth.stat().st_size - 300_000))
+            lines = fh.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return None
+    texts, tools = [], []
+    for line in reversed(lines):
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        c = (d.get("message") or {}).get("content")
+        if d.get("type") == "user":
+            if isinstance(c, list) and any(isinstance(x, dict) and x.get("type") == "tool_result" for x in c):
+                continue  # tool output, keep looking for the reply
+            if "Request interrupted by user" in json.dumps(c):
+                return False
+            break
+        if d.get("type") == "assistant" and isinstance(c, list):
+            for x in c:
+                if not isinstance(x, dict):
+                    continue
+                if x.get("type") == "text":
+                    texts.append(x.get("text", ""))
+                elif x.get("type") == "tool_use":
+                    tools.append(x.get("name", ""))
+                    inp = x.get("input") or {}
+                    for key in ("text", "message", "question"):
+                        if isinstance(inp.get(key), str):
+                            texts.append(inp[key])
+    if any(k in t for t in tools for k in ("request_decision", "AskUserQuestion")):
+        return True
+    tail = " ".join(texts[:3])[-1200:]
+    return bool(re.search(r"\?\s*$", tail.strip()) or ASK_RE.search(tail))
 
 
 def _first_line(prompt):
@@ -1032,8 +1080,10 @@ def session_list():
             kind = "done"
         elif (state == "working" and age < 7200) or (not state and age < 600):
             kind = "working"
+        elif state == "idle" and v.get("needsYou"):
+            kind = "waiting"  # Claude's last reply asked you something
         else:
-            kind = "waiting"
+            kind = "done"  # it replied with finished work, or we can't tell: not your turn
         active = kind != "done"
         out.append({"project": proj, "first": v["first"], "ago": int((now - v.get("at", now)) // 60), "sid": sid,
                     "link": v.get("link") or "", "state": state, "kind": kind,

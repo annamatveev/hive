@@ -38,7 +38,7 @@ with one click. It runs on your own computer and reads plain files, so nothing l
   the next session picks up from there.
 - Old finished tasks move to `TASKS-done.md` instead of being deleted; ⌘K and the "All done" view search them.
 - **Live work shows up by itself:** a Claude session working in a project shows in In progress right away,
-  labeled with your first message: "Claude is working", then "Your turn" once it replied (also on the Today strip),
+  labeled with your first message: "Claude is working", then "Your turn" when its reply asks you something (also on the Today strip),
   then Done when the session closes or after a quiet day (Open jumps into project threads, Resume reopens ended
   sessions in Terminal). When it starts real work it puts its own card there
   (marked `#live`) and keeps its open steps as a checklist. If the session goes quiet for 6 hours with steps
