@@ -1818,6 +1818,19 @@ TEMPLATE = r"""<!DOCTYPE html>
   .flag { font-size: 10.5px; font-weight: 600; border-radius: 5px; padding: 1px 6px; white-space: nowrap; }
   .flag.stale { color: var(--amber); background: color-mix(in srgb, var(--amber) 14%, transparent); }
   .quick, .bell { font-size: 11.5px; }
+  .task.resolving::after { content: "✓"; position: absolute; inset: 0; display: grid; place-items: center; font-size: 26px; font-weight: 700;
+    color: var(--ok); background: color-mix(in srgb, var(--ok-soft) 85%, transparent); border-radius: inherit; animation: pop .25s ease-out; }
+  @keyframes pop { from { opacity: 0; transform: scale(.8); } to { opacity: 1; transform: none; } }
+  @media (prefers-reduced-motion: no-preference) {
+    .overlay:not([hidden]) .panel { animation: rise .18s cubic-bezier(.2,0,0,1); }
+    .overlay:not([hidden]) { animation: dim .18s ease-out; }
+    .sess { animation: rise .3s cubic-bezier(.2,0,0,1); }
+    #toast[style*="block"], #askbar:not([hidden]) { animation: riseX .22s cubic-bezier(.2,0,0,1); }
+    .drop { transition: background .12s, outline-color .12s; }
+  }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  @keyframes riseX { from { opacity: 0; transform: translate(-50%, 6px); } to { opacity: 1; transform: translate(-50%, 0); } }
+  @keyframes dim { from { background: rgba(10,10,14,0); } }
   .donetag { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--ok); font-weight: 500; white-space: nowrap; }
   .flag.steps { color: var(--soft); background: var(--col); } .flag.steps.all { color: var(--ok); background: var(--ok-soft); }
   .flag.block { color: var(--warn); background: var(--warn-soft); }
@@ -2672,6 +2685,7 @@ function openTaskModal(t) {
   form.onkeydown = e => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); form.requestSubmit(); } e.stopPropagation(); if (e.key === "Escape") closeTaskModal(); };
   form.onsubmit = async e => {
     e.preventDefault();
+    settleNext(pickers.project.value(), ttl.value.trim().replace(/\*\*|~~/g, ""));
     const fields = { title: ttl.value, section: pickers.section.value(), project: pickers.project.value(), owner: pickers.owner.value(),
       due: f.due, quick: qb.getAttribute("aria-pressed") === "true", blockedBy: pickers.blocked.value(), notes: form.notes.value, checks: f.checks };
     try {
@@ -2844,6 +2858,7 @@ document.addEventListener("click", e => { if (calEl && !calEl.contains(e.target)
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeCal(); }, true);
 window.addEventListener("scroll", e => { if (calEl && !calEl.contains(e.target)) closeCal(); }, true);  // scrolling inside the menu keeps it open
 async function editTask(t, change) {
+  settleNext(t.project, change.title || t.title);
   try {
     const r = await fetch("/edit", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ project: t.project, line: t.line, raw: t.raw, ...change }) });
@@ -2852,14 +2867,39 @@ async function editTask(t, change) {
     else { toast(msg); if (r.status === 409) setTimeout(() => location.reload(), 1500); }
   } catch (e) { toast("Couldn't reach the server."); }
 }
+// gentle motion: a card leaves with a short fade (a green check when resolved), and after the page refreshes the
+// card that changed settles in with a soft glow. Nothing moves if the system asks for less motion.
+const CALM = matchMedia("(prefers-reduced-motion: reduce)").matches;
+function cardEl(t) { return document.querySelector(`#groups .task[data-i="${DATA.tasks.indexOf(t)}"]`); }
+function leave(t, resolved) {
+  const c = cardEl(t);
+  if (!c || CALM) return Promise.resolve();
+  if (resolved) c.classList.add("resolving");
+  const a = c.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: resolved ? "scale(.97)" : "translateY(-4px)" }],
+    { duration: resolved ? 320 : 180, delay: resolved ? 180 : 0, easing: "cubic-bezier(.4,0,.2,1)", fill: "forwards" });
+  return Promise.race([a.finished, new Promise(r => setTimeout(r, 560))]);
+}
+function settleNext(project, title) { sessionStorage.setItem("settle", JSON.stringify({ project, title })); }
+function settleIn() {
+  const raw = sessionStorage.getItem("settle"); if (!raw) return;
+  sessionStorage.removeItem("settle");
+  const a = JSON.parse(raw), t = DATA.tasks.find(x => x.project === a.project && x.title === a.title);
+  const c = t && cardEl(t);
+  if (!c || CALM) return;
+  c.scrollIntoView({ block: "nearest" });
+  c.animate([{ opacity: 0, transform: "translateY(6px)", boxShadow: "0 0 0 3px var(--honey)" },
+             { opacity: 1, transform: "none", boxShadow: "0 0 0 3px var(--honey)", offset: .5 },
+             { opacity: 1, transform: "none", boxShadow: "var(--shadow)" }], { duration: 900, easing: "cubic-bezier(.2,0,0,1)" });
+}
 async function moveTo(t, to) {
   if (!t || t.section === to) return;
   toast(`Moving "${t.title}" to ${to}…`);
   try {
-    const r = await fetch("/move", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ project: t.project, line: t.line, raw: t.raw, to }) });
+    const [r] = await Promise.all([fetch("/move", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ project: t.project, line: t.line, raw: t.raw, to }) }), leave(t, to === "Done")]);
     const msg = await r.text();
     if (r.ok) {
+      settleNext(t.project, t.title);
       sessionStorage.setItem("toast", `${msg}. Press ${UNDO_KEY} to undo.`);
       if (to === "In Progress") sessionStorage.setItem("afterMove", JSON.stringify({ project: t.project, title: t.title }));
       location.reload();
@@ -3034,6 +3074,7 @@ addForm.onsubmit = async e => {
   const f = addForm, title = f.title.value.trim();
   if (!title) { f.title.focus(); return; }
   localStorage.setItem("addProject", f.project.value);
+  settleNext(f.project.value, title);
   try {
     const r = await fetch("/add", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ project: f.project.value, title, owner: f.owner.value, due: f.due.value }) });
@@ -3046,6 +3087,7 @@ document.getElementById("sub").textContent =
 document.getElementById("foot").textContent = DATA.missing.length ? `No TASKS.md yet: ${DATA.missing.join(", ")}.` : "";
 render();
 offerPickup();
+settleIn();
 if (DATA.firstRun) openSettings(true);  // first open: show what Hive found
 setInterval(async () => {
   try {
