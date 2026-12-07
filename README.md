@@ -30,14 +30,16 @@ with one click. It runs on your own computer and reads plain files, so nothing l
 - See what Claude is working on right now: In progress cards pulse, with a link to the conversation.
 - ⌘K search across every task, a "Done this week" view, and keyboard shortcuts (J/K, E, D, O, press ? for all).
 - The Today strip starts with **Start with**: the one task to do now, and why (N jumps to it).
-- Checklists under a task show progress on the card; `blocked by:` dims a task until the other one is done.
+- Checklists under a task show progress on the card (Claude ticks parts as they're done); `blocked by:` dims a
+  task until the other one is done. Claude resolves tasks that turn out to be done already.
 - A warning shows any line Hive can't read (`/hive check` explains it), so nothing silently disappears.
 - **Export** downloads the board as a Markdown report (`/hive report` in chat).
 - Pause notes: when Claude stops mid-task it leaves a one-line note (done, decided, left); the card shows ⏸ and
   the next session picks up from there.
 - Old finished tasks move to `TASKS-done.md` instead of being deleted; ⌘K and the "All done" view search them.
-- **Live work shows up by itself:** a Claude session working in a project shows in In progress right away
-  ("Claude session active"), and when it starts real work it puts its own card there
+- **Live work shows up by itself:** a Claude session working in a project shows in In progress right away,
+  labeled with your first message, and moves to Done a few minutes after it finishes (Open jumps into project
+  threads, Resume reopens ended sessions in Terminal). When it starts real work it puts its own card there
   (marked `#live`) and keeps its open steps as a checklist. If the session goes quiet for 6 hours with steps
   left, Hive turns the card into a "Complete: …" to-do, so nothing is forgotten. A small plugin hook records
   only when each folder's session was last active.

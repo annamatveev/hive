@@ -383,7 +383,7 @@
     <div class="steps">
       <div class="step"><h3>Install the plugin</h3><p>Two commands in Claude Code, then <code>/hive</code>. It starts the board and opens <code>localhost:8765</code>.</p></div>
       <div class="step"><h3>It finds your projects</h3><p>Every <code>TASKS.md</code> one or two folders inside your home folder shows up by itself. Keep yours somewhere else? Add it in ⚙ Settings, or untick the ones you don't want.</p></div>
-      <div class="step"><h3>Claude keeps it current</h3><p>When Claude starts a task it moves it to In progress and links the chat. When it's done, it ticks it off with a one-line result.</p></div>
+      <div class="step"><h3>Claude keeps it current</h3><p>When Claude starts a task it moves it to In progress and links the chat. It ticks off parts as they get done, closes the task with a one-line result, and if a task turns out to be done already, it says so and resolves it instead of asking you.</p></div>
       <div class="step"><h3>You steer from the board</h3><p>Drag cards, edit fields, add tasks. Every change is written back to the right <code>TASKS.md</code>, and ⌘Z undoes it.</p></div>
     </div>
   </div>
@@ -443,17 +443,17 @@
     <h2>Everything a solo builder needs, nothing more</h2>
     <p class="lead">Built for one person with many projects and one very busy assistant.</p>
     <div class="grid">
-      <div class="feat"><div class="ic">🗂️</div><h3>All projects, one board</h3><p>Columns by status, date or project, with a swimlane per project. One click opens the project in Claude.</p></div>
+      <div class="feat"><div class="ic">🗂️</div><h3>All projects, one board</h3><p>Columns by status, date or project, with a swimlane per project you can fold away. Filters, folded rows and views stay as you left them. One click opens the project in Claude.</p></div>
       <div class="feat"><div class="ic">☀️</div><h3>Today strip + "Start with"</h3><p>Overdue, due today and quick wins on top, led by the one task to do now and why. Press N to jump to it.</p></div>
-      <div class="feat"><div class="ic">🟡</div><h3>Live work shows up by itself</h3><p>When a Claude session starts real work it adds its own In progress card, links the chat and keeps a checklist of what's left.</p></div>
+      <div class="feat"><div class="ic">🟡</div><h3>Live work shows up by itself</h3><p>A Claude session working in a project appears in In progress right away, labeled with what you asked, and moves to Done a few minutes after it finishes. Open jumps into a project thread; Resume reopens an ended session in Terminal.</p></div>
       <div class="feat"><div class="ic">🧺</div><h3>Nothing left behind</h3><p>If a session goes quiet for 6 hours with steps still open, Hive turns its card into a "Complete: …" to-do.</p></div>
       <div class="feat"><div class="ic">🧹</div><h3>Files stay small</h3><p>Done tasks move to an archive after a week, leftovers are capped at 3 per project, and duplicates or stuck cards get one-click fixes.</p></div>
       <div class="feat"><div class="ic">🤝</div><h3>Hand work to Claude</h3><p>Drop a card into In progress: your tasks open a ready-to-send session, Claude's can run in the background (opt-in, it asks first, no shell).</p></div>
       <div class="feat"><div class="ic">⏸️</div><h3>Pause notes</h3><p>When Claude stops mid-task it leaves one line: done, decided, left. The next session starts from there.</p></div>
       <div class="feat"><div class="ic">↔️</div><h3>Drag, drop, resolve, undo</h3><p>Move a card, or tick ✓ to resolve it, and Hive edits the right file. ⌘Z / Ctrl+Z undoes it, even after a restart.</p></div>
-      <div class="feat"><div class="ic">✏️</div><h3>Full view, every field editable</h3><p>Title, status, project, who, date, blocked by, checklist and Markdown notes, saved as one change you can undo. Shows who created the task.</p></div>
+      <div class="feat"><div class="ic">✏️</div><h3>Full view, every field editable</h3><p>Title, status, project, who, date, blocked by, checklist and Markdown notes, saved as one change you can undo. Copy grabs the title and notes, and it shows who created the task.</p></div>
       <div class="feat"><div class="ic">⚡</div><h3>Quick tasks</h3><p>Approvals, decisions and replies get a ⚡ so you can clear five small things in five minutes.</p></div>
-      <div class="feat"><div class="ic">⛓️</div><h3>Checklists and blockers</h3><p>Steps show progress on the card. <code>blocked by:</code> dims a task until the other one is done.</p></div>
+      <div class="feat"><div class="ic">⛓️</div><h3>Checklists and blockers</h3><p>Steps show progress on the card (☑ 1/4), and Claude ticks each part as it's done. <code>blocked by:</code> dims a task until the other one is done, picked from a searchable list.</p></div>
       <div class="feat"><div class="ic">🔎</div><h3>⌘K search and shortcuts</h3><p>Search every task, including old done ones. J/K to move, E to edit, D for done, ? for the full list.</p></div>
       <div class="feat"><div class="ic">🕰️</div><h3>Stale flags</h3><p>"8d in waiting" tells you which follow-up you forgot. Nothing quietly rots in a column.</p></div>
       <div class="feat"><div class="ic">🧾</div><h3>Reports and history</h3><p>Export the board as a Markdown report. Old done tasks move to <code>TASKS-done.md</code>, never deleted.</p></div>
