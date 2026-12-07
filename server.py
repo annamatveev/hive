@@ -187,7 +187,8 @@ def discover():
     depth = min(max(int(settings().get("scanDepth") or 2), 1), 3)
 
     def ok(d):  # plain folder names only, so a strange name can't inject anything into the page
-        return d.is_dir() and not d.name.startswith(".") and d.name not in SKIP and re.fullmatch(r"[\w .-]+", d.name)
+        return (d.is_dir() and not d.name.startswith((".", "_")) and d.name not in SKIP  # "_archive", "_inbox"… are skipped
+                and re.fullmatch(r"[\w .-]+", d.name))
 
     def walk(folder, level):
         try:
