@@ -905,7 +905,8 @@ LIVE_RULE = (
     "question or a few minutes), keep exactly one card for it in `## In Progress` of that file: reuse a matching "
     "task or add `- [ ] **<what you're doing>** - Claude #live` with `  - Added by Claude, <today>` and a "
     "`  - Conversation: <your link>` line if you know it. Keep the open steps as `  - [ ] step` lines under it and "
-    "tick them as you go. When the work is finished, mark it done the TASKS.md way (`- [x] ~~Title~~ (date)`, a "
+    "tick them as you go. If you finish part of any task (one of several posts, pages, steps), tick that step, adding a "
+    "checklist if it has none, so the board shows progress. When the work is finished, mark it done the TASKS.md way (`- [x] ~~Title~~ (date)`, a "
     "one-line result) and drop `#live`. Don't add a card for quick questions. The tasks-md skill has the full rules."
 )
 

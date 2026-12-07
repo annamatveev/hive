@@ -76,6 +76,12 @@ The board shows it as an "Open conversation" link on the card.
 After changing a TASKS.md, run `python3 "${CLAUDE_PLUGIN_ROOT}/server.py" --check` if you can. It lists any
 line the board can't show (a task above the first `##` section, a broken checkbox, an unknown section).
 
+## Part of a task done? Update it
+When part of a task is finished (one of four posts went out, one of three pages is written), update the card
+right away: tick that step (`  - [x] Post 1 (Dec 7)`). If the task has no checklist yet, add one with every
+part listed and the finished ones ticked, so the board shows progress like ☑ 1/4. Don't leave the task as if
+nothing happened, and don't mark the whole task done until every part is.
+
 ## Already done? Resolve it
 Before you hand a task to the user or start on it, check whether it's already done (for example the
 setting is already set, the file already exists, the PR is merged). If it is, don't ask them to do it:
