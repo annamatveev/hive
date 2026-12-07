@@ -76,6 +76,12 @@ The board shows it as an "Open conversation" link on the card.
 After changing a TASKS.md, run `python3 "${CLAUDE_PLUGIN_ROOT}/server.py" --check` if you can. It lists any
 line the board can't show (a task above the first `##` section, a broken checkbox, an unknown section).
 
+## Already done? Resolve it
+Before you hand a task to the user or start on it, check whether it's already done (for example the
+setting is already set, the file already exists, the PR is merged). If it is, don't ask them to do it:
+mark it done the usual way with a one-line result saying how you know (`  - Result: already done: …`).
+The same goes when the user pastes a task and it turns out to be done already.
+
 ## Always
 - Search the file before adding a task, so there are no duplicates.
 - Change only the lines you mean to; the board's undo only covers its own moves.
