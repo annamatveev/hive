@@ -961,6 +961,10 @@ def touch(stdin_text):
         pm, tm = re.search(r'<project id="(chan_[A-Za-z0-9]+)"', pr), re.search(r'<thread ts="(cmsg_[A-Za-z0-9]+)"', pr)
         if pm and tm and not cur.get("link"):  # a thread in a Claude project: its address, for the board's Open button
             cur["link"] = f"https://claude.ai/code/project/{pm.group(1)}?thread={tm.group(1)}"
+        if event == "UserPromptSubmit":  # the latest request labels the row
+            latest = _first_line(pr)
+            if latest and not latest.startswith("The messages below"):
+                cur["last"] = latest
         if event == "UserPromptSubmit" and (not cur.get("first") or cur["first"].startswith(("The messages below", "@"))):
             cur["first"] = _first_line(str(info.get("prompt") or ""))
         ses[sid] = cur
@@ -1105,6 +1109,15 @@ def session_list():
         if not proj or not v.get("first"):
             continue
         age, state = now - v.get("at", 0), v.get("state", "")
+        tpath = v.get("transcript") or next(iter(pathlib.Path.home().glob(f".claude/projects/*/{sid}.jsonl")), None)
+        if state == "working" and tpath:
+            try:  # Claude writes to the transcript while it works; quiet for 3 minutes means it has stopped
+                if now - pathlib.Path(tpath).stat().st_mtime > 180:
+                    state = "idle"
+                    if v.get("needsYou") is None:
+                        v["needsYou"] = _reply_needs_you(str(tpath))
+            except OSError:
+                pass
         # three states: working (Claude is running), waiting (Claude replied, the session is still open: your turn),
         # done (the session was closed, or nothing happened for 24 hours)
         if state == "ended" or age >= 86400:
@@ -1116,7 +1129,7 @@ def session_list():
         else:
             kind = "done"  # it replied with finished work, or we can't tell: not your turn
         active = kind != "done"
-        out.append({"project": proj, "first": v["first"], "ago": int((now - v.get("at", now)) // 60), "sid": sid,
+        out.append({"project": proj, "first": v.get("last") or v["first"], "ago": int((now - v.get("at", now)) // 60), "sid": sid,
                     "link": v.get("link") or "", "state": state, "kind": kind,
                     "active": active,
                     "ended": datetime.datetime.fromtimestamp(v.get("at", now)).strftime("%Y-%m-%d")})
