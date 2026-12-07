@@ -896,6 +896,7 @@ def start_run(project, line, raw):
 # session was last active. The server then turns a #live card that still has open steps, in a project whose
 # sessions have been quiet for 6 hours, into a "Complete: …" to-do in Active.
 ACTIVITY_FILE = DATA / "activity.json"
+SESSIONS_FILE = DATA / "sessions.json"  # per session: folder, first message, start and last activity (last 7 days)
 QUIET_HOURS = 6
 
 
@@ -941,11 +942,54 @@ def touch(stdin_text):
         print(json.dumps({"hookSpecificOutput": {"hookEventName": event,
                                                  "additionalContext": LIVE_RULE.format(tasks=_rel(tf.parent) + "/TASKS.md")}}))
     act[cwd] = {"at": time.time(), "session": str(info.get("session_id") or "")[:80]}
+    if sid:
+        try:
+            ses = json.loads(SESSIONS_FILE.read_text(encoding="utf-8")) if SESSIONS_FILE.exists() else {}
+        except ValueError:
+            ses = {}
+        cur = ses.get(sid) or {"cwd": cwd, "started": time.time(), "first": ""}
+        cur["at"] = time.time()
+        if not cur.get("first") and event == "UserPromptSubmit":
+            text = re.sub(r"<[^>]+>", " ", str(info.get("prompt") or ""))  # drop wrapper tags some apps add
+            cur["first"] = " ".join(text.split())[:140]
+        ses[sid] = cur
+        week = time.time() - 7 * 86400
+        ses = {k: v for k, v in ses.items() if v.get("at", 0) > week}
+        tmp = SESSIONS_FILE.with_name("sessions.json.tmp")
+        tmp.write_text(json.dumps(ses), encoding="utf-8")
+        os.replace(tmp, SESSIONS_FILE)
     if len(act) > 300:  # keep the file small
         act = dict(sorted(act.items(), key=lambda kv: kv[1]["at"])[-200:])
     tmp = ACTIVITY_FILE.with_name("activity.json.tmp")
     tmp.write_text(json.dumps(act), encoding="utf-8")
     os.replace(tmp, ACTIVITY_FILE)
+
+
+def session_list():
+    """Claude sessions per project from the hook: active ones (last 20 minutes) go in In progress, quiet ones
+    from the last 7 days in Done. Shown on the board only; nothing is written to TASKS.md."""
+    try:
+        ses = json.loads(SESSIONS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        ses = {}
+    out, now = [], time.time()
+    folders = [(n, str(pth.parent)) for n, _, pth in files()]
+    for sid, v in ses.items():
+        cwd = str(v.get("cwd") or "")
+        proj = next((n for n, f in sorted(folders, key=lambda x: -len(x[1])) if cwd == f or cwd.startswith(f + os.sep)), None)
+        if not proj or not v.get("first"):
+            continue
+        out.append({"project": proj, "first": v["first"], "ago": int((now - v.get("at", now)) // 60),
+                    "active": now - v.get("at", 0) < 1200,
+                    "ended": datetime.datetime.fromtimestamp(v.get("at", now)).strftime("%Y-%m-%d")})
+    have = {x["project"] for x in out if x["active"]}
+    for n, f in folders:  # sessions the hook saw before it saved first messages: a plain row
+        la = _last_active(f)
+        if n not in have and la and now - la < 1200:
+            out.append({"project": n, "first": "Claude session", "ago": int((now - la) // 60), "active": True,
+                        "ended": datetime.date.today().isoformat()})
+    out.sort(key=lambda x: x["ago"])
+    return out
 
 
 def _last_active(folder):
@@ -1292,6 +1336,7 @@ def version():
     h.update(f"{_CONFIG.stat().st_mtime_ns if _CONFIG.exists() else 0};".encode())
     h.update(f"{RUNS_FILE.stat().st_mtime_ns if RUNS_FILE.exists() else 0};".encode())
     h.update(f"{SETTINGS_FILE.stat().st_mtime_ns if SETTINGS_FILE.exists() else 0};".encode())
+    h.update(str(int(time.time() // 300)).encode())  # every 5 minutes, so session rows move from In progress to Done
     return h.hexdigest()[:12]
 
 
@@ -1338,8 +1383,7 @@ def render():
         "backgroundRuns": bool(settings().get("backgroundRuns")),
         "firstRun": not settings().get("setupDone") and not _CONFIG.exists(),
         # Claude sessions active in a project folder in the last 20 minutes (from the plugin's hook)
-        "sessions": [{"project": n, "ago": int((time.time() - la) // 60)} for n, _, pth in files()
-                     for la in [_last_active(pth.parent)] if la and time.time() - la < 1200],
+        "sessions": session_list(),
         "next": [{"project": t["project"], "line": t["line"], "title": t["title"], "why": why} for t, why in next_tasks()],
         "tasks": tasks,
     }
@@ -1625,7 +1669,10 @@ TEMPLATE = r"""<!DOCTYPE html>
   .sess { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--soft); padding: 7px 10px; margin-bottom: 6px;
     border: 1px dashed color-mix(in srgb, var(--claude) 45%, var(--line)); border-radius: 8px; }
   .sess i { width: 6px; height: 6px; border-radius: 50%; background: var(--claude); animation: pulse 2s ease-in-out infinite; flex: none; }
-  .sess .muted { margin-left: auto; font-size: 11px; }
+  .sess .muted { margin-left: auto; font-size: 11px; flex: none; padding-left: 6px; }
+  .sess-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; color: var(--ink); }
+  .sess.quiet { border-style: solid; border-color: var(--line); opacity: .75; }
+  .sess.quiet .sess-t { color: var(--soft); }
   .live { display:inline-flex; align-items:center; gap: 5px; font-size: 11px; font-weight: 600; color: var(--claude); white-space: nowrap; }
   .live i { width: 6px; height: 6px; border-radius: 50%; background: var(--claude); animation: pulse 2s ease-in-out infinite; }
   @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
@@ -2153,12 +2200,17 @@ function dateGroups(list) {
 // Active split into date groups with small headers (Asana-style); other columns are a plain list
 // a slim "session active" line at the top of In progress, for projects where a Claude session is working
 // right now but hasn't put up its own card yet
-function sessionChips(box, list, project) {
-  (DATA.sessions || []).filter(x => (!project || x.project === project) && !list.some(t => t.project === x.project && /#live\b/.test(t.rest)))
-    .forEach(x => box.appendChild(el("div", "sess", `<i></i><span>Claude session active${project ? "" : ` in <b>${esc(x.project)}</b>`}</span><span class="muted">${x.ago ? `${x.ago} min ago` : "now"}</span>`)));
+function sessionChips(box, list, project, done) {
+  // active sessions (In progress) or ones that went quiet in the last 7 days (Done), labeled by their first message
+  (DATA.sessions || []).filter(x => x.active === !done && (!project || x.project === project)
+      && (done || !list.some(t => t.project === x.project && /#live\b/.test(t.rest))))
+    .slice(0, done ? 5 : 3)
+    .forEach(x => box.appendChild(el("div", "sess" + (done ? " quiet" : ""), `${done ? "" : "<i></i>"}<span class="sess-t" title="${esc(x.first)}">${esc(x.first)}</span><span class="muted">${
+      project ? "" : esc(x.project) + " · "}${done ? (x.ago < 1440 ? "today" : fmt(parse(x.ended))) : x.ago ? `${x.ago} min ago` : "now"}</span>`)));
 }
 function fillCards(box, name, list, opts) {
-  if (name === "In progress") sessionChips(box, list, opts.project);
+  if (name === "In progress") sessionChips(box, list, opts.project, false);
+  if (name === "Done (last 7 days)") sessionChips(box, list, opts.project, true);
   if (name === "Active") {
     dateGroups(list).forEach(([g, l]) => {
       if (!l.length) return;
