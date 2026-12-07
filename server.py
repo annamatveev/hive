@@ -1567,6 +1567,8 @@ TEMPLATE = r"""<!DOCTYPE html>
     font-family: inherit; font-size: 12px; font-weight: 600; line-height: 1; text-decoration: none; cursor: pointer; white-space: nowrap; user-select: none; -webkit-user-select: none; }
   .meta .act svg { width: 13px; height: 13px; flex: none; }
   .meta .act:hover { color: var(--ink); border-color: var(--line2); background: var(--col); }
+  .meta .act.resolve { width: 28px; padding: 0; }
+  .meta .act.resolve:hover { color: var(--ok); border-color: var(--ok); background: var(--ok-soft); }
   .meta .act.primary { height: 26px; width: 84px; font-size: 11.5px; background: var(--honey); border-color: color-mix(in srgb, var(--honey) 70%, #000); color: #2b1d03; }  /* a visible edge, like Details */
   .meta .act.primary:hover { filter: brightness(1.06); }
   /* in the bottom row, with its space kept, so it never covers the date or project and the card never grows */
@@ -1815,6 +1817,19 @@ function mdBlock(src) {
   return out.join("");
 }
 // a task's notes as written (Markdown), without checklist items and the blocked-by line
+// The conversation a task came from, as a Claude app link: a chat, a Code session, or a thread inside a
+// Claude project (…/code/project/chan_…?thread=cmsg_…). Rebuilt from checked parts only.
+function convLink(t) {
+  for (const u of t.links) {
+    let x; try { x = new URL(u); } catch (e) { continue; }
+    if (x.protocol !== "https:" || x.hostname !== "claude.ai") continue;
+    if (/^\/(chat\/[A-Za-z0-9_-]{1,80}|code\/session_[A-Za-z0-9_-]{1,80})$/.test(x.pathname)) return { href: `claude://claude.ai${x.pathname}`, web: `https://claude.ai${x.pathname}` };
+    const th = x.searchParams.get("thread");
+    if (/^\/code\/project\/chan_[A-Za-z0-9]{1,60}$/.test(x.pathname) && th && /^cmsg_[A-Za-z0-9]{1,80}$/.test(th))
+      return { href: `claude://claude.ai${x.pathname}?thread=${th}`, web: `https://claude.ai${x.pathname}?thread=${th}` };
+  }
+  return null;
+}
 function noteLines(t) {
   const out = [];
   t.sub.forEach(l => {
@@ -1905,9 +1920,7 @@ function card(t, opts = {}) {
   if (t.blocked) c.classList.add("blocked");
   // a "Conversation: <claude.ai link>" sub-bullet becomes an "Open conversation" link (opens in the Claude app)
   // only exact claude.ai chat/session paths, rebuilt from the checked path (no query), so a link can't smuggle anything in
-  const conv = t.links.map(u => { try { return new URL(u); } catch (e) { return null; } })
-    .find(x => x && x.protocol === "https:" && x.hostname === "claude.ai"
-      && /^\/(chat\/[A-Za-z0-9_-]{1,80}|code\/session_[A-Za-z0-9_-]{1,80})$/.test(x.pathname));
+  const conv = convLink(t);
   const sched = !t.done && t.due && /\bon\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/i.test(t.rest);
   // short detail text shows right on the card; longer details get a "See more"
   // the date already has its own chip, so leave "due Dec 9" out of the preview
@@ -1928,8 +1941,8 @@ function card(t, opts = {}) {
       steps}${pause ? `<span class="flag paused" title="${esc(pause)}">⏸ paused</span>` : ""}${t.blocked ? `<span class="flag block" title="Waiting for: ${esc(t.blockedBy)}">⛔ blocked</span>` : ""}${
       stuck ? `<span class="flag stale" title="In ${esc(t.section)} for ${stuck} days">${stuck}d in ${t.section === "In Progress" ? "progress" : "waiting"}</span>` : ""}${when ? `<span class="when">${when}</span>` : ""}${
       opts.noProject ? "" : `<span class="proj">${esc(t.project)}</span>`}${
-      opts.modal ? "" : `<span class="acts">${t.archived ? "" : `<a href="#" role="button" class="act expand" aria-label="See and edit everything">Details<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/></svg></a>`}${
-      conv ? `<a class="act primary" href="claude://claude.ai${esc(conv.pathname)}" aria-label="Open the agent conversation about this task" onclick="event.stopPropagation()"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>Chat</a>`
+      opts.modal ? "" : `<span class="acts">${t.done || t.archived ? "" : `<a href="#" role="button" class="act resolve" aria-label="Resolve: mark done"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3L13 4.5"/></svg></a>`}${t.archived ? "" : `<a href="#" role="button" class="act expand" aria-label="See and edit everything">Details<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/></svg></a>`}${
+      conv ? `<a class="act primary" href="${esc(conv.href)}" aria-label="Open the agent conversation about this task" onclick="event.stopPropagation()"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>Chat</a>`
            : (t.done ? "" : openBtn(t.project, linkOf[t.project] ? "" : `Let's work on this task from TASKS.md: "${t.title}"`, "Project", "act primary"))}</span>`}</div>`;
   const m = longer;  // only cards with hidden text open on click; if everything is shown, a click does nothing
   // quick edit: double-click the title to rename (Enter saves, Esc cancels); click the date to change it
@@ -1963,6 +1976,8 @@ function card(t, opts = {}) {
   // clicking the card itself does nothing; the ⤢ button opens the full view
   const ex = c.querySelector(".act.expand");
   if (ex) ex.onclick = e => { e.preventDefault(); e.stopPropagation(); openTaskModal(t); };
+  const rs = c.querySelector(".act.resolve");  // one click: mark done (⌘Z undoes it)
+  if (rs) rs.onclick = e => { e.preventDefault(); e.stopPropagation(); moveTo(t, "Done"); };
   if (["status", "date"].includes(state.cols) && !opts.strip && !opts.modal && !t.archived) {
     c.draggable = true;
     c.ondragstart = e => { e.dataTransfer.setData("text/plain", String(DATA.tasks.indexOf(t))); c.classList.add("dragging"); };
@@ -2158,7 +2173,7 @@ function openTaskModal(t) {
     <div class="tm-field">Checklist<div class="tm-steps"></div><button type="button" class="tm-add">+ Add a step</button></div>
     <div class="tm-foot">
       ${linkOf[t.project] ? `<a class="tm-link" href="${esc(projectLink(t.project))}">Open project ↗</a>` : ""}
-      ${(() => { const cv = t.links.find(u => /^https:\/\/claude\.ai\/(chat\/|code\/session_)/.test(u)); return cv ? `<a class="tm-link" href="${esc(cv.replace(/^https:\/\/claude\.ai\//, "claude://claude.ai/"))}">💬 Agent conversation</a>` : ""; })()}
+      ${(() => { const cv = convLink(t); return cv ? `<a class="tm-link" href="${esc(cv.href)}">💬 Agent conversation</a> <a class="tm-link" href="${esc(cv.web)}" target="_blank" rel="noopener">(in browser)</a>` : ""; })()}
       <span class="tm-sp"></span>
       <button type="button" class="tm-cancel">Cancel</button><button type="submit" class="tm-save">Save</button>
     </div>`;

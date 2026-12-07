@@ -23,7 +23,7 @@ with one click. It runs on your own computer and reads plain files, so nothing l
 
 - Finds every `TASKS.md` one or two folders inside your home folder by itself.
 - Columns by status, date or project, with optional swimlanes per project.
-- Drag a card to move the task in its `TASKS.md`. ⌘Z / Ctrl+Z undoes it.
+- Drag a card to move the task in its `TASKS.md`, or click ✓ to resolve it. ⌘Z / Ctrl+Z undoes it.
 - Quick add, a Today strip, ⚡ quick tasks, stale flags, and one click into the project in Claude.
 - See what Claude is working on right now: In progress cards pulse, with a link to the conversation.
 - ⌘K search across every task, a "Done this week" view, and keyboard shortcuts (J/K, E, D, O, press ? for all).

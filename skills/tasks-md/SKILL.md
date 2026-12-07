@@ -65,8 +65,10 @@ when you pause again (keep only the latest one).
 
 ## Link the conversation
 When you add a task, or start working on one, add a sub-bullet with a link to your own conversation,
-if you know its address (for example a `https://claude.ai/code/session_…` link):
-`  - Conversation: https://claude.ai/code/session_…`
+if you know its address. In a thread of a Claude project that's
+`https://claude.ai/code/project/<project id>?thread=<thread id>`; in a Claude Code session it's its
+`https://claude.ai/code/session_…` link:
+`  - Conversation: <that link>`
 Only for tasks you add or start from now on; don't go back and add links to old ones.
 The board shows it as an "Open conversation" link on the card.
 
