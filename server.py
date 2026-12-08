@@ -1218,13 +1218,31 @@ def sweep_live(now=None):
     for name, _, path in files():
         if not path.exists():
             continue
-        last = _last_active(path.parent)
-        if last is None or now - last < QUIET_HOURS * 3600:
+        # last sign of life for this project: its folder, or any session Hive matched to it (by the files it
+        # works on). With no sign at all, the card's own age counts, so a #live card can't stay live forever.
+        times = [x for x in [_last_active(path.parent)] if x]
+        try:
+            ses = json.loads(SESSIONS_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            ses = {}
+        folders = [(n, str(pth.parent)) for n, _, pth in files()]
+        for sid, v in ses.items():
+            if _project_for(v.get("cwds") or [v.get("cwd", "")], folders) == name or _guess.get(sid, (0, None))[1] == name:
+                times.append(v.get("at", 0))
+        last = max(times) if times else None
+        if last is not None and now - last < QUIET_HOURS * 3600:
             continue
         today = datetime.date.today()
         for t in parse_file(name, "", path, today):
             if t["done"] or t["section"] != "In Progress" or not re.search(r"#live\b", t["raw"]):
                 continue
+            if last is None:
+                try:
+                    seen = json.loads(SEEN_FILE.read_text(encoding="utf-8")).get(f"{name}|{t['section']}|{t['title']}")
+                except (OSError, ValueError):
+                    seen = None
+                if not seen or (datetime.date.today() - datetime.date.fromisoformat(seen)).days < 1:
+                    continue
             left = [c["text"] for c in t["checks"] if not c["done"]]
             text, lines, i = _locate(path, t["line"], t["raw"])
             end = i + 1
@@ -2370,7 +2388,7 @@ function card(t, opts = {}) {
   const longer = restItems.length > 0 || previewText.length > 70;
   c.innerHTML = `<div class="title">${esc(t.title)}</div>${
     previewText ? `<div class="preview">${mdInline(previewText)}</div>` : ""}<ul class="details"${opts.modal ? "" : " hidden"}>${restItems.join("")}</ul>
-    <div class="meta">${live ? `<span class="live" title="Being worked on now"><i></i>${run && run.status === "running" ? "Claude is working (background)" : /#live\b/.test(t.rest) ? "Live in a session" : ownersOf(t).includes("Claude") ? "Claude is on it" : "In progress"}</span>` : ""}${
+    <div class="meta">${live ? `<span class="live" title="Being worked on now"><i></i>${run && run.status === "running" ? "Claude is working (background)" : /#live\b/.test(t.rest) && (DATA.sessions || []).some(x => x.project === t.project && x.active) ? "Live in a session" : ownersOf(t).includes("Claude") ? "Claude is on it" : "In progress"}</span>` : ""}${
       run && run.status !== "running" ? `<span class="flag ${run.status === "failed" ? "block" : "steps all"}">${run.status === "failed" ? "run failed" : "run finished"}</span>` : ""}${badges(ownersOf(t))}${isQuick(t) ? `<span class="quick" title="Quick: a yes, a pick or a prompt">⚡</span>` : ""}${
       false ? `<span class="when add-date" title="Add date" aria-label="Add date"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2" y="3" width="12" height="11" rx="2"/><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3"/></svg></span>` : ""}${
       sched ? `<span class="bell" title="Scheduled for that day">🔔</span>` : ""}${
