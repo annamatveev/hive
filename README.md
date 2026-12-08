@@ -73,6 +73,13 @@ Needs Python 3 on macOS, Linux or Windows. Start-at-login uses a LaunchAgent on 
 user service on Linux, and the Startup folder on Windows (Linux and Windows not tested yet; `/hive` starts
 the board either way).
 
+## New projects
+
+`/hive add-project ab-studio` (or `--area side-hustles`) creates the folder with TASKS.md and CLAUDE.md, puts it
+on the board, and prints the line to paste into the new Claude project's instructions so its threads run on
+your computer. Hive only sees Claude work that runs on your computer; a project thread in the cloud is invisible
+unless it reports through the optional status repo below.
+
 ## Cloud threads (optional)
 
 Threads that run in the cloud can't reach your computer's files. Give them one private GitHub repo to write a

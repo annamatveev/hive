@@ -1,6 +1,6 @@
 ---
-description: Open the Hive board of all your projects' TASKS.md. Also "/hive today" (what to start with + today), "/hive check", "/hive report" and "/hive demo".
-argument-hint: "[today | check | report | demo]"
+description: Open the Hive board of all your projects' TASKS.md. Also "/hive today", "/hive add-project <name>", "/hive check", "/hive report" and "/hive demo".
+argument-hint: "[today | add-project <name> | check | report | demo]"
 ---
 
 The user ran `/hive $ARGUMENTS`.
@@ -10,6 +10,12 @@ Windows if `python3` isn't found) and show its output as a short digest in chat:
 next 2 days, stuck tasks, quick ones, and what's in progress. It starts with "Start with": lead
 with that pick and its reason, then the rest. Keep the user's wording of each task. Offer to start the
 first one (if they say yes, follow the tasks-md skill: move it to In Progress first). Don't change any TASKS.md otherwise.
+
+**If the argument starts with `add-project`:** a new project, so its work shows on the board. Ask in one line
+for anything missing: its name, and (if `~/projects/<area>/` folders exist) which area (`home`, `personal`,
+`side-hustles`). Then run `python3 "${CLAUDE_PLUGIN_ROOT}/server.py" --add-project <name> --area <area>`
+(add `--title "Nice Name"` for a display name, or `--dir <path>` for a folder elsewhere). Show its output as is:
+it includes the line to paste into the new Claude project's instructions and the Settings → Code step.
 
 **If the argument is `check`:** run `python3 "${CLAUDE_PLUGIN_ROOT}/server.py" --check` and explain each
 problem line in plain words, with the fix. Only fix a file if the user says so.

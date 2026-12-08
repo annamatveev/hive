@@ -232,6 +232,60 @@ def projects(include_hidden=False):
     return out
 
 
+TASKS_TEMPLATE = """# Tasks
+
+## Active
+
+## In Progress
+
+## Waiting On
+
+## Someday
+
+## Done
+"""
+
+
+def add_project(name, area="", folder="", title=""):
+    """/hive add-project: make the folder with TASKS.md (and CLAUDE.md), put it on the board, and return the
+    line to paste into the new Claude project so its threads run on this computer (where Hive can see them)."""
+    import subprocess
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    if not slug:
+        raise ValueError("Give the project a name, like ab-studio.")
+    home = pathlib.Path.home()
+    if folder:
+        dest = pathlib.Path(os.path.expanduser(folder))
+    elif area:
+        dest = home / "projects" / area / slug
+    else:
+        dest = (home / "projects" if (home / "projects").is_dir() else home) / slug
+    script = home / "projects/_system/new-project.sh"
+    if area and not dest.exists() and script.exists():  # this computer has its own project template: use it
+        subprocess.run(["bash", str(script), area, slug], check=True, stdout=subprocess.DEVNULL)
+    dest.mkdir(parents=True, exist_ok=True)
+    if not (dest / "TASKS.md").exists():
+        (dest / "TASKS.md").write_text(TASKS_TEMPLATE, encoding="utf-8")
+    if not (dest / "CLAUDE.md").exists():
+        (dest / "CLAUDE.md").write_text(f"# {title or name}\n\nWhat this project is, in a line or two.\n\n"
+                                        "Tasks live in TASKS.md (the Hive board reads it).\n", encoding="utf-8")
+    shown = title or " ".join(w.capitalize() for w in slug.split("-"))
+    raw, owners = _load_config()
+    entries = raw if isinstance(raw, list) else raw
+    rel = _rel(dest)
+    if not any(x[1] == rel for x in entries):
+        colour = PALETTE[int(hashlib.sha1(rel.encode()).hexdigest(), 16) % len(PALETTE)]
+        entries.append([shown, rel, colour])
+        cfg = entries if owners is None else {"owners": owners, "projects": entries}
+        _CONFIG.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+    short = str(dest).replace(str(home), "~", 1)
+    return (f"Added {shown} at {short} (TASKS.md and CLAUDE.md ready, on the board now).\n\n"
+            f"Paste this into the new Claude project's instructions:\n\n"
+            f"Run every thread on my Mac (Remote Control) in the folder {short}, not in the cloud. "
+            f"If my Mac is offline, tell me instead of starting a cloud thread.\n\n"
+            f"Then add {short} in the Claude app under Settings → Code, so threads can run there.")
+
+
 def settings_view():
     """What the Settings panel shows."""
     st = settings()
@@ -1804,6 +1858,15 @@ def main():
         return
     if "--today" in sys.argv:
         print(digest(), end="")
+        return
+    if "--add-project" in sys.argv:  # --add-project <name> [--area side-hustles] [--dir PATH] [--title "AB Studio"]
+        args = sys.argv[sys.argv.index("--add-project") + 1:]
+        opt = lambda k: args[args.index(k) + 1] if k in args and args.index(k) + 1 < len(args) else ""  # noqa: E731
+        name = next((a for a in args if not a.startswith("--") and a not in (opt("--area"), opt("--dir"), opt("--title"))), "")
+        try:
+            print(add_project(name, opt("--area"), opt("--dir"), opt("--title")))
+        except (ValueError, OSError) as e:
+            print(f"Couldn't add it: {e}")
         return
     if "--report" in sys.argv:
         print(report(), end="")
