@@ -73,6 +73,14 @@ Needs Python 3 on macOS, Linux or Windows. Start-at-login uses a LaunchAgent on 
 user service on Linux, and the Startup folder on Windows (Linux and Windows not tested yet; `/hive` starts
 the board either way).
 
+## Cloud threads (optional)
+
+Threads that run in the cloud can't reach your computer's files. Give them one private GitHub repo to write a
+small status file to (format: [hive-status README](https://github.com/annamatveev/hive-status) style:
+`sessions/<project>/<thread>.json` with title, state, question and checklist), clone it to `~/.hive/status`,
+and Hive pulls it every few minutes. Cloud threads then show on the board with a ☁ mark, including
+"Your turn" with their question.
+
 ## Settings (optional)
 
 Nothing is needed to start. To set names, colours and Claude project links, create

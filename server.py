@@ -1129,6 +1129,60 @@ def _project_from_transcript(sid, v, folders):
     return best
 
 
+# --- Cloud threads: a shared status repo (~/.hive/status, a git clone) ------------------------------------
+# Threads that run in the cloud can't touch this Mac, so they write sessions/<project>/<thread>.json to a
+# private git repo; Hive pulls it every few minutes and shows those threads like local sessions.
+STATUS_DIR = DATA / "status"
+_status = {"at": 0.0, "items": []}
+
+
+def _pull_status():
+    """git pull the status repo (at most every 3 minutes) and read its session files."""
+    if time.time() - _status["at"] < 180 or not (STATUS_DIR / ".git").is_dir():
+        return _status["items"]
+    import subprocess
+    try:
+        subprocess.run(["git", "-C", str(STATUS_DIR), "pull", "-q", "--ff-only"], timeout=20,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    items = []
+    for f in (STATUS_DIR / "sessions").glob("*/*.json"):
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(d, dict) and d.get("title"):
+            d["_file"] = f"{f.parent.name}/{f.stem}"
+            items.append(d)
+    _status.update(at=time.time(), items=items)
+    return items
+
+
+def _cloud_sessions(names):
+    out, now = [], datetime.datetime.now(datetime.timezone.utc)
+    lower = {n.lower().replace(" ", ""): n for n in names}
+    for d in _pull_status():
+        proj = lower.get(str(d.get("project", "")).lower().replace(" ", "")) or lower.get(d["_file"].split("/")[0].lower().replace("-", ""))
+        if not proj:
+            continue
+        try:
+            upd = datetime.datetime.fromisoformat(str(d.get("updated", "")).replace("Z", "+00:00"))
+            age = (now - upd).total_seconds()
+        except ValueError:
+            upd, age = None, 10 ** 9
+        st = str(d.get("state", ""))
+        kind = "done" if st == "done" or age > 7200 else ("waiting" if st == "waiting" or d.get("asks") else "working")
+        todos, done = [str(x)[:120] for x in d.get("todos") or []], set(map(str, d.get("done") or []))
+        link = str(d.get("link") or "")
+        out.append({"project": proj, "first": str(d["title"])[:220], "ago": int(max(age, 0) // 60) if upd else 0, "sid": "",
+                    "link": link if re.fullmatch(r"https://claude\.ai/code/project/chan_[A-Za-z0-9]+\?thread=cmsg_[A-Za-z0-9]+", link) else "",
+                    "state": st, "kind": kind, "active": kind != "done", "cloud": True,
+                    "asks": str(d.get("asks") or "")[:200], "progress": [len(done & set(todos)), len(todos)] if todos else None,
+                    "ended": upd.date().isoformat() if upd else datetime.date.today().isoformat()})
+    return out
+
+
 def session_list():
     """Claude sessions per project from the hook: active ones (last 20 minutes) go in In progress, quiet ones
     from the last 7 days in Done. Shown on the board only; nothing is written to TASKS.md."""
@@ -1178,6 +1232,7 @@ def session_list():
         if n not in have and la and now - la < 600:
             out.append({"project": n, "first": "Claude session", "ago": int((now - la) // 60), "active": True, "kind": "working",
                         "ended": datetime.date.today().isoformat()})
+    out += _cloud_sessions([n for n, _ in folders])
     out.sort(key=lambda x: x["ago"])
     return out
 
@@ -1578,7 +1633,8 @@ def version():
     h.update(f"{_CONFIG.stat().st_mtime_ns if _CONFIG.exists() else 0};".encode())
     h.update(f"{RUNS_FILE.stat().st_mtime_ns if RUNS_FILE.exists() else 0};".encode())
     h.update(f"{SETTINGS_FILE.stat().st_mtime_ns if SETTINGS_FILE.exists() else 0};".encode())
-    h.update(str(int(time.time() // 300)).encode())  # every 5 minutes, so session rows move from In progress to Done
+    h.update(str(int(time.time() // 300)).encode())
+    h.update(str(sorted((str(d.get("_file")), str(d.get("updated")), str(d.get("state"))) for d in _status["items"])).encode())  # every 5 minutes, so session rows move from In progress to Done
     return h.hexdigest()[:12]
 
 
@@ -1936,6 +1992,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   .sess-go:hover { border-color: var(--claude); color: var(--claude); }
   .sess.waiting { border-color: color-mix(in srgb, var(--honey) 60%, var(--line)); }
   .sess-m.turn { color: var(--accent); }
+  .sess-ask { font-size: 12.5px; color: var(--soft); margin-top: 4px; }
   .strip-row .sess { flex: 0 0 var(--cardw); width: var(--cardw); margin: 0; }
   .sess.quiet { border-style: solid; border-color: var(--line); }
   .sess.quiet .sess-t { color: var(--soft); } .sess.quiet .sess-m { color: var(--faint); }
@@ -2485,7 +2542,7 @@ function sessionChips(box, list, project, done, onlyWaiting) {
       && (done || !list.some(t => t.project === x.project && /#live\b/.test(t.rest))))
     .slice(0, done ? 5 : 3)
     .forEach(x => box.appendChild(el("div", "sess" + (done ? " quiet" : x.kind === "waiting" ? " waiting" : ""),
-      `<div class="sess-t">${esc(x.first)}</div><div class="sess-m${x.kind === "waiting" ? " turn" : ""}">${done || x.kind === "waiting" ? "" : "<i></i>"}<span>${done ? "Session ended" : x.kind === "waiting" ? "Your turn" : "Claude is working"}</span><span class="muted">${
+      `<div class="sess-t">${esc(x.first)}</div>${x.asks && !done ? `<div class="sess-ask">${esc(x.asks)}</div>` : ""}<div class="sess-m${x.kind === "waiting" ? " turn" : ""}">${done || x.kind === "waiting" ? "" : "<i></i>"}<span>${done ? "Session ended" : x.kind === "waiting" ? "Your turn" : "Claude is working"}${x.cloud ? " · ☁ cloud" : ""}${x.progress ? ` · ☑ ${x.progress[0]}/${x.progress[1]}` : ""}</span><span class="muted">${
       project ? "" : esc(x.project) + " · "}${done ? (x.ago < 1440 ? "today" : fmt(parse(x.ended))) : x.ago ? `${x.ago} min ago` : "now"}</span>${sessionBtn(x, done)}</div>`)));
   box.querySelectorAll(".sess-go[data-sid]").forEach(b => b.onclick = async () => {
     try {
