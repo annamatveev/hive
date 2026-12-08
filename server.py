@@ -981,9 +981,8 @@ def touch(stdin_text):
     os.replace(tmp, ACTIVITY_FILE)
 
 
-ASK_RE = re.compile(r"\b(want me to|should i|shall i|which (one|option|do you)|do you want|can you|could you|"
-                    r"please (confirm|approve|send|tell|check|reply|pick|choose|sign)|your (yes|ok|okay|call|answer|go-ahead)|"
-                    r"let me know|waiting (on|for) you|needs? your|over to you|your turn)\b", re.I)
+ASK_RE = re.compile(r"\b(want me to|should i|shall i|which (one|option|way) do you|do you want|"
+                    r"i need you to|waiting (on|for) your)\b", re.I)
 
 
 def _reply_needs_you(transcript_path):
@@ -1016,15 +1015,18 @@ def _reply_needs_you(transcript_path):
                 if x.get("type") == "text":
                     texts.append(x.get("text", ""))
                 elif x.get("type") == "tool_use":
-                    tools.append(x.get("name", ""))
+                    name = x.get("name", "")
+                    tools.append(name)
                     inp = x.get("input") or {}
-                    for key in ("text", "message", "question"):
-                        if isinstance(inp.get(key), str):
-                            texts.append(inp[key])
+                    if any(k in name for k in ("post_message", "send_message", "SendUserMessage")):  # messages to you only,
+                        for key in ("text", "message"):                                         # not code or commands
+                            if isinstance(inp.get(key), str):
+                                texts.append(inp[key])
     if any(k in t for t in tools for k in ("request_decision", "AskUserQuestion")):
         return True
-    tail = " ".join(texts[:3])[-1200:]
-    return bool(re.search(r"\?\s*$", tail.strip()) or ASK_RE.search(tail))
+    last = texts[0].strip() if texts else ""   # the last message to you
+    final = last.split("\n\n")[-1][-400:]       # its closing paragraph
+    return bool(re.search(r"\?\s*\**\s*$", final) or ASK_RE.search(final))
 
 
 def _first_line(prompt):
@@ -1069,6 +1071,19 @@ def _project_for(cwds, folders):
 
 _guess = {}  # session id -> (time, project) from the files it touched
 _titles = {"at": 0.0, "map": {}}
+_needs = {}  # session id -> (transcript mtime, asks you?)
+
+
+def _needs_you_cached(sid, tpath, stored):
+    """Re-read the end of the transcript when it changed; an idle session only shows if its reply asks you something."""
+    try:
+        m = pathlib.Path(tpath).stat().st_mtime
+    except (OSError, TypeError):
+        return bool(stored)
+    hit = _needs.get(sid)
+    if not hit or hit[0] != m:
+        _needs[sid] = (m, bool(_reply_needs_you(str(tpath))))
+    return _needs[sid][1]
 
 
 def _app_titles():
@@ -1145,7 +1160,7 @@ def session_list():
             kind = "done"
         elif (state == "working" and age < 7200) or (not state and age < 600):
             kind = "working"
-        elif state == "idle" and v.get("needsYou"):
+        elif state == "idle" and _needs_you_cached(sid, tpath, v.get("needsYou")):
             kind = "waiting"  # Claude's last reply asked you something
         else:
             kind = "done"  # it replied with finished work, or we can't tell: not your turn
