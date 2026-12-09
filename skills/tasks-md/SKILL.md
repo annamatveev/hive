@@ -106,6 +106,16 @@ right away: tick that step (`  - [x] Post 1 (Dec 7)`). If the task has no checkl
 part listed and the finished ones ticked, so the board shows progress like ☑ 1/4. Don't leave the task as if
 nothing happened, and don't mark the whole task done until every part is.
 
+## Finished or replaced? Close the matching to-dos
+Whenever a session finishes something, or the work makes a to-do pointless, close every matching task in that
+project's TASKS.md in the same turn, not only the card you were working on:
+- done elsewhere: a prompt you published, a post that went out, a decision the user made in chat
+  → `- [x] ~~Title~~ (YYYY-MM-DD)` with `  - Result: done: <how you know>`, moved to Done;
+- replaced: new work supersedes an older plan ("Review the peel ad" once the chat videos replace it)
+  → close it the same way with `  - Result: dropped; replaced by <what>`.
+Skim Active and Waiting On for tasks about the same thing before you end the turn. If you're not sure a task
+is obsolete, leave it and ask in one line instead of closing it.
+
 ## Already done? Resolve it
 Before you hand a task to the user or start on it, check whether it's already done (for example the
 setting is already set, the file already exists, the PR is merged). If it is, don't ask them to do it:

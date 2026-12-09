@@ -961,7 +961,7 @@ LIVE_RULE = (
     "`  - Conversation: <your link>` line if you know it. Keep the open steps as `  - [ ] step` lines under it and "
     "tick them as you go. If you finish part of any task (one of several posts, pages, steps), tick that step, adding a "
     "checklist if it has none, so the board shows progress. When the work is finished, mark it done the TASKS.md way (`- [x] ~~Title~~ (date)`, a "
-    "one-line result) and drop `#live`. If you are a thread in a Claude project, use your thread's title as the card's "
+    "one-line result) and drop `#live`. When your work finishes or replaces other to-dos in that file (a prompt already published, an ad plan replaced by a new one), close those too the same way, with a one-line result saying why. If you are a thread in a Claude project, use your thread's title as the card's "
     "title, so the board matches what the user sees in the Claude app. Don't add a card for quick questions. Whenever a reply "
     "tells the user to wait for something, check back, or names a step for later (\"tomorrow's step is ...\", \"if it hasn't appeared "
     "by Thursday, message ...\", \"expect an answer by Dec 17\"), add each one to that file in `## Active` with `on <date>` in "
