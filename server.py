@@ -1058,6 +1058,7 @@ def _last_turn(transcript_path):
     except OSError:
         return None
     texts, tools, touched = [], [], False
+    replied = False  # Claude wrote to you after its last tool call (so an earlier question was answered)
     for line in reversed(lines):
         try:
             d = json.loads(line)
@@ -1076,8 +1077,13 @@ def _last_turn(transcript_path):
                     continue
                 if x.get("type") == "text":
                     texts.append(x.get("text", ""))
+                    if not tools and x.get("text", "").strip():
+                        replied = True
                 elif x.get("type") == "tool_use":
                     name = x.get("name", "")
+                    later = [t for t in tools if not any(k in t for k in ("post_message", "send_message", "SendUserMessage", "react"))]
+                    if (replied or later) and any(k in name for k in ("request_decision", "AskUserQuestion")):
+                        name += ":answered"
                     tools.append(name)
                     inp = x.get("input") or {}
                     if "TASKS.md" in json.dumps(inp):
@@ -1098,7 +1104,7 @@ def _reply_needs_you(transcript_path):
     if turn == "interrupted":
         return False
     texts, tools, _ = turn
-    if any(k in t for t in tools for k in ("request_decision", "AskUserQuestion")):
+    if any(k in t and not t.endswith(":answered") for t in tools for k in ("request_decision", "AskUserQuestion")):
         return True
     last = texts[0].strip() if texts else ""   # the last message to you
     final = last.split("\n\n")[-1][-400:]       # its closing paragraph
