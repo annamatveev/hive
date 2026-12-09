@@ -9,10 +9,10 @@ The board at http://localhost:8765 reads every `TASKS.md` one or two folders und
 Keep this format so the board shows each task in the right place.
 
 ## Sections, in this order
-- `## Active`: to do now. Keep it in date order.
+- `## Active`: things that can be worked on now, deadlines included (`due Dec 24`). Keep it in date order.
 - `## In Progress`: being worked on right now.
-- `## Waiting On`: blocked on someone or something outside, or on a date before which nothing can be done.
-  A task here with a date (`from Dec 16`) moves back to Active by itself on that date.
+- `## Waiting On`: blocked on someone or something outside, or not to be started before a date: scheduled
+  work and reminders for a later day. A task here with a date (`from Dec 16`) moves back to Active by itself on that date.
 - `## Someday`: later, no date.
 - `## Done`: finished. The Hive board moves items older than a week to `TASKS-done.md` by itself, so
   you don't need to clear Done. Never delete finished tasks.
@@ -42,14 +42,16 @@ one to that project's TASKS.md in the same turn, without being asked. That cover
 - conditional checks: "if it hasn't appeared by Thursday evening, message Joe";
 - next steps on a later day: "tomorrow's step is the forum replies and the Reddit post", "next week we post".
 Also mark done any task your reply says is now finished (for example the post you just submitted).
-Where it goes depends on whether anything can be done before the date:
-- **A strict wait goes in `## Waiting On` with `from <date>`.** Nothing useful can happen before then: a review
-  or moderation window, an approval, a delivery, a cooldown (a new account or project), a penalty or warning
-  points that expire, "check back on Dec 17". Hive moves it back to `## Active` on that date, so it shows on
-  the Today strip that day. Line: `- [ ] **Check <what you're waiting for>** - <user's name>, from Dec 17`,
-  with a sub-bullet saying what it waits for.
-- **A step that can be done on its day goes in `## Active`** with `on <date>` (or `due <date>` for a
-  deadline): "tomorrow's step is the forum replies", "post on Jan 3".
+Where it goes depends on whether it can or should start before the date:
+- **Anything that can't or shouldn't start before its date goes in `## Waiting On` with `from <date>`:** a
+  review or moderation window, an approval, a delivery, a cooldown, a penalty that expires, "check back on
+  Dec 17", and scheduled work for a later day ("swap the tags back on Dec 27", "end-of-January check",
+  "decide after week 1", "round 2 once the pins finish Dec 19"). Hive moves it back to `## Active` on that
+  date, so it shows on the Today strip that day. Line: `- [ ] **<the step>** - <who>, from Dec 17`, with a
+  sub-bullet saying what it waits for.
+- **`## Active` keeps only what can be worked on now:** deadlines (`due Dec 24`), and dated work that needs
+  preparing ahead (launch posts on Jan 3 that Claude drafts beforehand). If unsure, ask: could someone
+  usefully start this today? If not, it's Waiting On.
 - Weekdays and "tomorrow" become dates (Thursday evening → `on Dec 10`). No exact date? Use the latest end of the range you gave ("3-7 business days" from Dec 8 → Dec 17), or a
   week from today if no time was given.
 - Sub-bullets: `Added by Claude, YYYY-MM-DD`, what to check and where (link), what to do with each answer,

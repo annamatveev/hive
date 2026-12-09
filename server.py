@@ -965,8 +965,8 @@ LIVE_RULE = (
     "title, so the board matches what the user sees in the Claude app. Don't add a card for quick questions. Whenever a reply "
     "tells the user to wait for something, check back, or names a step for later (\"tomorrow's step is ...\", \"if it hasn't appeared "
     "by Thursday, message ...\", \"expect an answer by Dec 17\"), add each one to that file in "
-    "the same turn: a strict wait (review window, cooldown, penalty) in `## Waiting On` with `from <date>` (Hive moves it back "
-    "to Active on that date), a step for a later day in `## Active` with `on <date>`. The tasks-md skill has the full rules."
+    "the same turn: anything that can't or shouldn't start before its date (review window, cooldown, scheduled work for a later day) "
+    "in `## Waiting On` with `from <date>` (Hive moves it back to Active on that date); only deadlines (`due <date>`) in `## Active`. The tasks-md skill has the full rules."
 )
 
 
@@ -1125,9 +1125,9 @@ FOLLOWUP_RE = re.compile(
 FOLLOWUP_NUDGE = (
     "Hive: your last reply sets a later step or a wait (a date, \"tomorrow\", a review that takes days, \"if it hasn't "
     "appeared by ...\") but you didn't touch {tasks} this turn. Per the tasks-md rule, add each such step to that file "
-    "now: a strict wait (a review window, cooldown, penalty, \"check back on ...\") in `## Waiting On` as "
-    "`- [ ] **<the step>** - <who>, from <date>` (Hive moves it back to Active on that date), a step that can be done "
-    "on its day in `## Active` as `... - <who>, on <date>`; both with `  - Added by Claude, <today>` and what to do; "
+    "now: anything that can't or shouldn't start before its date (a review window, cooldown, penalty, \"check back on ...\", "
+    "scheduled work for a later day) in `## Waiting On` as `- [ ] **<the step>** - <who>, from <date>` (Hive moves it back "
+    "to Active on that date); only deadlines and work that needs preparing ahead in `## Active` (`due <date>`); both with `  - Added by Claude, <today>` and what to do; "
     "search first and update a matching task instead of duplicating it, and mark tasks your reply says are done. "
     "Then tell the user in one line what you added, with the date and how far off it is. If every step is already "
     "in the file, or the reply only mentions a date in passing, do nothing and stop."
