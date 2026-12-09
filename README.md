@@ -67,7 +67,8 @@ In Claude Code:
 Then run `/hive`. It starts the board (and sets it to start at login) and opens
 http://localhost:8765. The plugin also adds the `tasks-md` skill, so every Claude session keeps your
 `TASKS.md` files in the format the board reads, moves a task to In Progress when you start it,
-links its conversation, and adds a dated "Check …" to-do whenever it tells you to wait for or follow up on something.
+links its conversation, and adds a dated to-do whenever it tells you to wait, check back or do a step later ("tomorrow's step is…",
+"if it hasn't appeared by Thursday…"). A Stop hook catches replies where Claude forgot.
 
 Needs Python 3 on macOS, Linux or Windows. Start-at-login uses a LaunchAgent on macOS (tested), a systemd
 user service on Linux, and the Startup folder on Windows (Linux and Windows not tested yet; `/hive` starts

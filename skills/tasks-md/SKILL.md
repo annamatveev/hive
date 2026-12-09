@@ -1,6 +1,6 @@
 ---
 name: tasks-md
-description: Rules for keeping a project's TASKS.md, the to-do list the Hive board reads. Use when reading, adding, moving or finishing tasks in TASKS.md, or when the user sends "Let's work on this task from TASKS.md".
+description: Rules for keeping a project's TASKS.md, the to-do list the Hive board reads. Use when reading, adding, moving or finishing tasks in TASKS.md, when the user sends "Let's work on this task from TASKS.md", or whenever a reply tells the user to wait for something, check back, or do a step later (tomorrow, by Thursday, in 3-7 days).
 ---
 
 # TASKS.md rules
@@ -33,14 +33,19 @@ Keep this format so the board shows each task in the right place.
 - Add `#quick` to a task that only needs a yes, a pick or a short prompt from the user,
   and `#notquick` if the board guessed wrong.
 
-## Waits and follow-ups become tasks
-Whenever you tell the user to wait for something or to follow up later (a review, an approval, a reply, a
-delivery, payout or launch, "we should hear back by Dec 17", "check again next week"), add a task to that
-project's TASKS.md in the same turn, without being asked:
+## Waits, follow-ups and later steps become tasks
+Whenever a reply tells the user to wait for something, check back, or do a step later, add a task for each
+one to that project's TASKS.md in the same turn, without being asked. That covers:
+- waits: a review, an approval, moderation, a reply, a delivery, payout or launch ("takes 24 to 48 hours",
+  "we should hear back by Dec 17");
+- conditional checks: "if it hasn't appeared by Thursday evening, message Joe";
+- next steps on a later day: "tomorrow's step is the forum replies and the Reddit post", "next week we post".
+Also mark done any task your reply says is now finished (for example the post you just submitted).
+The line:
 `- [ ] **Check <what you're waiting for>** - <user's name>, on Dec 17`
 - Put it in `## Active` with `on <expected date>`, so it shows on the Today strip that day. Waiting On is
   skipped by Today, so don't park it there.
-- No exact date? Use the latest end of the range you gave ("3-7 business days" from Dec 8 → Dec 17), or a
+- Weekdays and "tomorrow" become dates (Thursday evening → `on Dec 10`). No exact date? Use the latest end of the range you gave ("3-7 business days" from Dec 8 → Dec 17), or a
   week from today if no time was given.
 - Sub-bullets: `Added by Claude, YYYY-MM-DD`, what to check and where (link), what to do with each answer,
   and the Conversation link.
@@ -48,6 +53,8 @@ project's TASKS.md in the same turn, without being asked:
   lands on the board), then add the task.
 - Search first: if a task for the same wait exists, update its date instead of adding another.
 - Tell the user in one line that you added it, with the date and how far off it is ("Dec 17, in 8 days").
+- Hive's Stop hook backs this up: if a reply names a later step or a wait and the turn didn't touch
+  TASKS.md, it asks you once to add the task. If it's already there or the date was only in passing, just stop.
 
 ## When the user sends "Let's work on this task from TASKS.md: …"
 1. First move that task to `## In Progress` (add the section under Active if it's missing).
