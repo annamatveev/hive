@@ -2346,6 +2346,12 @@ TEMPLATE = r"""<!DOCTYPE html>
   @media (max-width: 760px) { .addbox { flex-wrap: wrap; } .stats { width: 100%; } .stat { flex: 1; } }
 .lane-cell.shut .sum-live { color: var(--ok); font-weight: 600; }
 .lane-cell.shut .sum-turn { color: var(--amber); font-weight: 600; }
+#filterbar { margin: 10px 0 2px; padding: 7px 12px; border-radius: 10px; font-size: 12.5px; color: var(--soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  display: flex; align-items: center; gap: 10px; }
+#filterbar[hidden] { display: none; }
+#filterbar button { border: 1px solid var(--line2); background: var(--surface); color: var(--ink); border-radius: 7px; padding: 3px 10px; font: inherit; cursor: pointer; }
+#filterbar button:hover { border-color: var(--soft); }
 </style>
 </head>
 <body>
@@ -2374,6 +2380,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   </div>
   <div id="warn"></div>
   <div id="strip"></div>
+  <div id="filterbar" hidden></div>
   <div id="groups"></div>
   <footer id="foot"></footer>
   <div id="toast"></div>
@@ -2729,12 +2736,24 @@ function keepFilters() {
   localStorage.setItem("hiveFilters", JSON.stringify({ owner: state.owner, quick: state.quick, collapsed: [...state.collapsed],
     hiddenProjects: DATA.projects.map(p => p.name).filter(n => !state.projects.has(n)) }));
 }
+// Saved filters stay on after a reload, so say plainly when they hide open tasks, with a one-click way out
+function filterNotice(shownOpen) {
+  const bar = document.getElementById("filterbar");
+  const all = DATA.tasks.filter(t => !t.done && state.projects.has(t.project)).length;
+  const hidden = all - shownOpen;
+  const on = [state.quick ? "⚡ Quick only" : "", state.owner !== "All" ? `only ${state.owner}'s tasks` : ""].filter(Boolean);
+  bar.hidden = !(on.length && hidden > 0);
+  if (bar.hidden) return;
+  bar.innerHTML = `<span>${esc(on.join(" and "))} is on: ${hidden} open task${hidden > 1 ? "s are" : " is"} hidden.</span> <button type="button">Show all</button>`;
+  bar.querySelector("button").onclick = () => { state.quick = false; state.owner = "All"; render(); };
+}
 function render() {
   keepFilters();
   renderBars();
   const vis = DATA.tasks.filter(t => state.projects.has(t.project) && (state.owner === "All" || ownersOf(t).includes(state.owner))
     && (!state.quick || isQuick(t)));
   const open = vis.filter(t => !t.done);
+  filterNotice(open.length);
   const active = open.filter(t => t.section === "Active");
   const done7 = vis.filter(t => t.done && (!t.doneOn || diff(t.doneOn) >= -7)).sort((a, b) => (b.doneOn || "").localeCompare(a.doneOn || ""));
   const bySection = {
