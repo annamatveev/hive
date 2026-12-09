@@ -962,7 +962,10 @@ LIVE_RULE = (
     "tick them as you go. If you finish part of any task (one of several posts, pages, steps), tick that step, adding a "
     "checklist if it has none, so the board shows progress. When the work is finished, mark it done the TASKS.md way (`- [x] ~~Title~~ (date)`, a "
     "one-line result) and drop `#live`. If you are a thread in a Claude project, use your thread's title as the card's "
-    "title, so the board matches what the user sees in the Claude app. Don't add a card for quick questions. The tasks-md skill has the full rules."
+    "title, so the board matches what the user sees in the Claude app. Don't add a card for quick questions. Whenever a reply "
+    "tells the user to wait for something, check back, or names a step for later (\"tomorrow's step is ...\", \"if it hasn't appeared "
+    "by Thursday, message ...\", \"expect an answer by Dec 17\"), add each one to that file in `## Active` with `on <date>` in "
+    "the same turn. The tasks-md skill has the full rules."
 )
 
 
@@ -997,6 +1000,10 @@ def touch(stdin_text):
     if tf and event in ("SessionStart", "UserPromptSubmit") and (event == "SessionStart" or sid not in seen):
         print(json.dumps({"hookSpecificOutput": {"hookEventName": event,
                                                  "additionalContext": LIVE_RULE.format(tasks=_rel(tf.parent) + "/TASKS.md")}}))
+    if event == "Stop":
+        nudge = _followup_nudge(info, tf)
+        if nudge:
+            print(json.dumps(nudge))
     act[cwd] = {"at": time.time(), "session": str(info.get("session_id") or "")[:80]}
     if sid:
         try:
@@ -1039,9 +1046,10 @@ ASK_RE = re.compile(r"\b(want me to|should i|shall i|which (one|option|way) do y
                     r"i need you to|waiting (on|for) your)\b", re.I)
 
 
-def _reply_needs_you(transcript_path):
-    """Look at the end of the session's transcript: True if Claude's last reply asks you something or needs
-    your action, False if it just reported finished work (or you stopped it)."""
+def _last_turn(transcript_path):
+    """Read the end of the session's transcript back to your last message: (texts, tools, touched_tasks), where
+    texts are Claude's messages to you (newest first), tools the tool names it used this turn, and touched_tasks
+    whether any of those tools named a TASKS.md file. "interrupted" if you stopped it, None if unreadable."""
     try:
         pth = pathlib.Path(transcript_path)
         with open(pth, "rb") as fh:
@@ -1049,7 +1057,7 @@ def _reply_needs_you(transcript_path):
             lines = fh.read().decode("utf-8", "replace").splitlines()
     except OSError:
         return None
-    texts, tools = [], []
+    texts, tools, touched = [], [], False
     for line in reversed(lines):
         try:
             d = json.loads(line)
@@ -1060,7 +1068,7 @@ def _reply_needs_you(transcript_path):
             if isinstance(c, list) and any(isinstance(x, dict) and x.get("type") == "tool_result" for x in c):
                 continue  # tool output, keep looking for the reply
             if "Request interrupted by user" in json.dumps(c):
-                return False
+                return "interrupted"
             break
         if d.get("type") == "assistant" and isinstance(c, list):
             for x in c:
@@ -1072,15 +1080,63 @@ def _reply_needs_you(transcript_path):
                     name = x.get("name", "")
                     tools.append(name)
                     inp = x.get("input") or {}
+                    if "TASKS.md" in json.dumps(inp):
+                        touched = True
                     if any(k in name for k in ("post_message", "send_message", "SendUserMessage")):  # messages to you only,
                         for key in ("text", "message"):                                         # not code or commands
                             if isinstance(inp.get(key), str):
                                 texts.append(inp[key])
+    return texts, tools, touched
+
+
+def _reply_needs_you(transcript_path):
+    """True if Claude's last reply asks you something or needs your action, False if it just reported finished
+    work (or you stopped it)."""
+    turn = _last_turn(transcript_path)
+    if turn is None:
+        return None
+    if turn == "interrupted":
+        return False
+    texts, tools, _ = turn
     if any(k in t for t in tools for k in ("request_decision", "AskUserQuestion")):
         return True
     last = texts[0].strip() if texts else ""   # the last message to you
     final = last.split("\n\n")[-1][-400:]       # its closing paragraph
     return bool(re.search(r"\?\s*\**\s*$", final) or ASK_RE.search(final))
+
+
+# A reply that sets a later step or a wait: "tomorrow's step is...", "if it hasn't appeared by Thursday evening",
+# "takes 24 to 48 hours", "expect an answer by about Dec 17", "next week".
+_DAY = r"(mon|tues|wednes|thurs|fri|satur|sun)day"
+FOLLOWUP_RE = re.compile(
+    r"\b(tomorrow|tonight|next (week|month|step)|by (about |around )?(" + _DAY + r"|end of)|" + _DAY + r" (morning|evening|night)|"
+    r"\d+\s*(-|–|to)\s*\d+\s*(business |working )?(hours|days|weeks)|in \d+ (business |working )?(hours|days|weeks)|"
+    r"(hear|check|come) back|follow[- ]up|waiting (for|on) (the |their |a |an )?(review|approval|moderat|reply|answer)|"
+    r"if (it|they|she|he) (hasn't|haven't|doesn't|don't)|"
+    r"(by|until|before|around) (about |around )?(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]* \d{1,2}\b)", re.I)
+
+FOLLOWUP_NUDGE = (
+    "Hive: your last reply sets a later step or a wait (a date, \"tomorrow\", a review that takes days, \"if it hasn't "
+    "appeared by ...\") but you didn't touch {tasks} this turn. Per the tasks-md rule, add each such step to that file "
+    "now, in `## Active`: `- [ ] **<the step>** - <who>, on <date>` with `  - Added by Claude, <today>` and what to do; "
+    "search first and update a matching task instead of duplicating it, and mark tasks your reply says are done. "
+    "Then tell the user in one line what you added, with the date and how far off it is. If every step is already "
+    "in the file, or the reply only mentions a date in passing, do nothing and stop."
+)
+
+
+def _followup_nudge(info, tf):
+    """Stop hook: if Claude's reply names a later step or a wait and this turn didn't touch TASKS.md, ask it once
+    to add the to-do (stop_hook_active stops a loop)."""
+    if not tf or info.get("stop_hook_active"):
+        return None
+    turn = _last_turn(str(info.get("transcript_path") or ""))
+    if not isinstance(turn, tuple):
+        return None
+    texts, _, touched = turn
+    if touched or not texts or not FOLLOWUP_RE.search(texts[0]):
+        return None
+    return {"decision": "block", "reason": FOLLOWUP_NUDGE.format(tasks=_rel(tf.parent) + "/TASKS.md")}
 
 
 def _first_line(prompt):
@@ -1142,8 +1198,8 @@ def _needs_you_cached(sid, tpath, stored):
 
 def _app_titles():
     """Session titles as the Claude desktop app shows them (its own session records on this Mac), by CLI
-    session id. Threads that belong to a Claude project are left out: their title lives on claude.ai only."""
-    if time.time() - _titles["at"] < 60:
+    session id, including threads that a Claude project runs on this Mac."""
+    if time.time() - _titles["at"] < 30:
         return _titles["map"]
     out = {}
     base = pathlib.Path.home() / "Library/Application Support/Claude/claude-code-sessions"
@@ -1153,7 +1209,7 @@ def _app_titles():
         except (OSError, ValueError):
             continue
         sid, title = d.get("cliSessionId"), d.get("title")
-        if sid and title and not (d.get("remoteControlSpawn") or {}).get("projectThreadChild"):
+        if sid and title and not str(title).startswith("Local session"):  # same title the Claude app shows
             out[sid] = {"title": str(title)[:160], "archived": bool(d.get("isArchived"))}
     _titles.update(at=time.time(), map=out)
     return out
@@ -1284,7 +1340,13 @@ def session_list():
     for n, f in folders:  # sessions the hook saw before it saved first messages: a plain row
         la = _last_active(f) or _last_active_by_name(pathlib.Path(f).name)
         if n not in have and la and now - la < 600:
-            out.append({"project": n, "first": "Claude session", "ago": int((now - la) // 60), "active": True, "kind": "working",
+            try:  # name it like the Claude app does, from the session that was active there
+                act = json.loads(ACTIVITY_FILE.read_text(encoding="utf-8"))
+                sid0 = max(((v.get("at", 0), v.get("session", "")) for k, v in act.items() if k == f or k.startswith(f + os.sep)), default=(0, ""))[1]
+            except (OSError, ValueError):
+                sid0 = ""
+            label = (_app_titles().get(sid0) or {}).get("title") or "Claude session"
+            out.append({"project": n, "first": label, "ago": int((now - la) // 60), "active": True, "kind": "working",
                         "ended": datetime.date.today().isoformat()})
     out += _cloud_sessions([n for n, _ in folders])
     out.sort(key=lambda x: x["ago"])
@@ -2700,7 +2762,7 @@ function render() {
     box.appendChild(el("div", "lane-corner"));
     shown.forEach(([n, list]) => {
       const cell = el("div", `lane-head ${ST_CLASS[n] || ""}` + (state.folded.has(n) ? " folded" : ""));
-      cell.appendChild(columnHead(n, list.length, null, true)); box.appendChild(cell);
+      cell.appendChild(columnHead(n, list.length + extraCount(n, list), null, true)); box.appendChild(cell);
     });
     DATA.projects.filter(pr => state.projects.has(pr.name)).forEach(pr => {
       const shut = state.collapsed.has(pr.name);
@@ -2729,7 +2791,7 @@ function render() {
     const sec = el("section", ST_CLASS[name] || "");
     const foldable = state.cols !== "list";
     const folded = foldable && state.folded.has(name);
-    sec.appendChild(columnHead(name, list.length, colour, foldable));
+    sec.appendChild(columnHead(name, list.length + (state.cols === "status" ? extraCount(name, list) : 0), colour, foldable));
     if (state.cols === "project" && !folded) sec.insertAdjacentHTML("beforeend", `<div class="col-open">${openBtn(name)}</div>`);
     if (folded) sec.classList.add("folded");
     else fill(sec, name, list, { noProject: !!colour });
@@ -2780,6 +2842,13 @@ function toggleLane(name) {
       c.animate([{ height: "34px", opacity: .35 }, { height: h + "px", opacity: 1 }], { duration: 240, easing: "cubic-bezier(.2,0,0,1)" })
         .finished.then(() => { c.style.overflow = ""; }); });
   }
+}
+// live session rows count toward their column's number (In progress: working or your turn; Done: ended)
+function extraCount(name, list) {
+  const done = name === "Done (last 7 days)";
+  if (name !== "In progress" && !done) return 0;
+  return (DATA.sessions || []).filter(x => x.active === !done && state.projects.has(x.project)
+    && (done || !list.some(t => t.project === x.project && /#live\b/.test(t.rest)))).length;
 }
 function lanesOn() { return state.lanes === "project" && ["status", "date"].includes(state.cols); }
 
