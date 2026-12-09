@@ -2312,7 +2312,11 @@ TEMPLATE = r"""<!DOCTYPE html>
   .lane-head { padding: 4px 2px 2px; }
   .lane-head h2 { margin: 0; }
   .lane-name { font-weight: 600; font-size: 13px; padding: 10px 4px; display:flex; align-items:flex-start; border-top: 1px solid var(--line); }
-  .lane-name .dot { margin-top: 4px; }
+  .lane-name > div { display: flex; flex-wrap: wrap; align-items: center; column-gap: 7px; min-width: 0; width: 100%; }
+  .lane-name .dot { margin: 0; flex: none; }
+  .lane-name .lane-tog { flex: none; margin-right: 1px; }
+  .lane-name .ln-t { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lane-name .ln-open { flex-basis: 100%; }
   .lane-cell { background: var(--col); border: 1px solid var(--line); border-radius: 10px; padding: 6px 6px 0; min-height: 56px; }
   .lane-cell .empty { padding: 10px 4px; }
   .lane-cell.folded { display:flex; align-items:flex-start; justify-content:center; color: var(--faint); font-size: 12px; cursor: pointer; padding-top: 10px; }
@@ -2773,7 +2777,7 @@ function render() {
   if (lanesOn()) {  // one row per project, the chosen columns across (ClickUp/monday swimlanes)
     box.className = "lanes"; box.style.gridTemplateColumns = "";
     const tracks = shown.map(([n]) => state.folded.has(n) ? "46px" : "calc(var(--cardw) + 14px)").join(" ");
-    box.style.gridTemplateColumns = `150px ${tracks}`;
+    box.style.gridTemplateColumns = `172px ${tracks}`;
     box.appendChild(el("div", "lane-corner"));
     shown.forEach(([n, list]) => {
       const cell = el("div", `lane-head ${ST_CLASS[n] || ""}` + (state.folded.has(n) ? " folded" : ""));
@@ -2781,7 +2785,7 @@ function render() {
     });
     DATA.projects.filter(pr => state.projects.has(pr.name)).forEach(pr => {
       const shut = state.collapsed.has(pr.name);
-      const ln = el("div", "lane-name" + (shut ? " shut" : ""), `<div><button class="lane-tog" type="button" aria-label="${shut ? "Expand" : "Collapse"} ${esc(pr.name)}" aria-expanded="${!shut}"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button><span class="dot" style="background:${pr.colour}"></span>${esc(pr.name)}${shut ? "" : `<br>${openBtn(pr.name)}`}</div>`);
+      const ln = el("div", "lane-name" + (shut ? " shut" : ""), `<div><button class="lane-tog" type="button" aria-label="${shut ? "Expand" : "Collapse"} ${esc(pr.name)}" aria-expanded="${!shut}"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button><span class="dot" style="background:${pr.colour}"></span><span class="ln-t" title="${esc(pr.name)}">${esc(pr.name)}</span>${shut ? "" : `<div class="ln-open">${openBtn(pr.name, null, "Open project")}</div>`}</div>`);
       // the arrow, or anywhere on the project name (not its Open link), folds or opens the row
       ln.querySelector("div").onclick = e => { if (e.target.closest("a")) return; toggleLane(pr.name); };
       ln.dataset.lane = pr.name;
