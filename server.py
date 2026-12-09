@@ -1210,7 +1210,8 @@ def _app_titles():
             continue
         sid, title = d.get("cliSessionId"), d.get("title")
         if sid and title and not str(title).startswith("Local session"):  # same title the Claude app shows
-            out[sid] = {"title": str(title)[:160], "archived": bool(d.get("isArchived"))}
+            out[sid] = {"title": str(title)[:160], "archived": bool(d.get("isArchived")),
+                        "active_at": (d.get("lastActivityAt") or 0) / 1000}  # when the app last saw it busy
     _titles.update(at=time.time(), map=out)
     return out
 
@@ -1229,7 +1230,8 @@ def _project_from_transcript(sid, v, folders):
             fh.seek(max(0, pth.stat().st_size - 2_000_000))
             tail = fh.read().decode("utf-8", "replace")
         for n, f in folders:
-            c = tail.count(f + "/") + tail.count(f.replace(str(pathlib.Path.home()), "~") + "/")
+            short = f.replace(str(pathlib.Path.home()), "~")  # the folder itself or a path inside it ("cd ~/x/hive &&" too)
+            c = len(re.findall(rf"(?:{re.escape(f)}|{re.escape(short)})(?![\w.-])", tail))
             if c:
                 counts[n] = c
     except (OSError, TypeError):
@@ -1332,7 +1334,7 @@ def session_list():
         app = _app_titles().get(sid) or {}
         if app.get("archived"):
             kind, active = "done", False
-        out.append({"project": proj, "first": app.get("title") or v.get("last") or v["first"], "ago": int((now - v.get("at", now)) // 60), "sid": sid,
+        out.append({"project": proj, "first": app.get("title") or v.get("last") or v["first"], "ago": int((now - (app.get("active_at") or v.get("at", now))) // 60), "sid": sid,
                     "link": v.get("link") or "", "state": state, "kind": kind,
                     "active": active,
                     "ended": datetime.datetime.fromtimestamp(v.get("at", now)).strftime("%Y-%m-%d")})
@@ -1345,7 +1347,12 @@ def session_list():
                 sid0 = max(((v.get("at", 0), v.get("session", "")) for k, v in act.items() if k == f or k.startswith(f + os.sep)), default=(0, ""))[1]
             except (OSError, ValueError):
                 sid0 = ""
-            label = (_app_titles().get(sid0) or {}).get("title") or "Claude session"
+            app0 = _app_titles().get(sid0) or {}
+            # a session Hive already tracks, or one the Claude app has seen idle for 10+ minutes, is not working:
+            # its end hook just touched the folder
+            if sid0 in ses or (app0.get("active_at") and now - app0["active_at"] >= 600):
+                continue
+            label = app0.get("title") or "Claude session"
             out.append({"project": n, "first": label, "ago": int((now - la) // 60), "active": True, "kind": "working",
                         "ended": datetime.date.today().isoformat()})
     out += _cloud_sessions([n for n, _ in folders])
