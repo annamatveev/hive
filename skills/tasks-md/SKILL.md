@@ -33,6 +33,22 @@ Keep this format so the board shows each task in the right place.
 - Add `#quick` to a task that only needs a yes, a pick or a short prompt from the user,
   and `#notquick` if the board guessed wrong.
 
+## Waits and follow-ups become tasks
+Whenever you tell the user to wait for something or to follow up later (a review, an approval, a reply, a
+delivery, payout or launch, "we should hear back by Dec 17", "check again next week"), add a task to that
+project's TASKS.md in the same turn, without being asked:
+`- [ ] **Check <what you're waiting for>** - <user's name>, on Dec 17`
+- Put it in `## Active` with `on <expected date>`, so it shows on the Today strip that day. Waiting On is
+  skipped by Today, so don't park it there.
+- No exact date? Use the latest end of the range you gave ("3-7 business days" from Dec 8 → Dec 17), or a
+  week from today if no time was given.
+- Sub-bullets: `Added by Claude, YYYY-MM-DD`, what to check and where (link), what to do with each answer,
+  and the Conversation link.
+- If the project has no TASKS.md yet, create it with the sections above (or run `/hive add-project` so it
+  lands on the board), then add the task.
+- Search first: if a task for the same wait exists, update its date instead of adding another.
+- Tell the user in one line that you added it, with the date and how far off it is ("Dec 17, in 8 days").
+
 ## When the user sends "Let's work on this task from TASKS.md: …"
 1. First move that task to `## In Progress` (add the section under Active if it's missing).
 2. Then start the work.
