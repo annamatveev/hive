@@ -964,8 +964,9 @@ LIVE_RULE = (
     "one-line result) and drop `#live`. When your work finishes or replaces other to-dos in that file (a prompt already published, an ad plan replaced by a new one), close those too the same way, with a one-line result saying why. If you are a thread in a Claude project, use your thread's title as the card's "
     "title, so the board matches what the user sees in the Claude app. Don't add a card for quick questions. Whenever a reply "
     "tells the user to wait for something, check back, or names a step for later (\"tomorrow's step is ...\", \"if it hasn't appeared "
-    "by Thursday, message ...\", \"expect an answer by Dec 17\"), add each one to that file in `## Active` with `on <date>` in "
-    "the same turn. The tasks-md skill has the full rules."
+    "by Thursday, message ...\", \"expect an answer by Dec 17\"), add each one to that file in "
+    "the same turn: a strict wait (review window, cooldown, penalty) in `## Waiting On` with `from <date>` (Hive moves it back "
+    "to Active on that date), a step for a later day in `## Active` with `on <date>`. The tasks-md skill has the full rules."
 )
 
 
@@ -1124,7 +1125,9 @@ FOLLOWUP_RE = re.compile(
 FOLLOWUP_NUDGE = (
     "Hive: your last reply sets a later step or a wait (a date, \"tomorrow\", a review that takes days, \"if it hasn't "
     "appeared by ...\") but you didn't touch {tasks} this turn. Per the tasks-md rule, add each such step to that file "
-    "now, in `## Active`: `- [ ] **<the step>** - <who>, on <date>` with `  - Added by Claude, <today>` and what to do; "
+    "now: a strict wait (a review window, cooldown, penalty, \"check back on ...\") in `## Waiting On` as "
+    "`- [ ] **<the step>** - <who>, from <date>` (Hive moves it back to Active on that date), a step that can be done "
+    "on its day in `## Active` as `... - <who>, on <date>`; both with `  - Added by Claude, <today>` and what to do; "
     "search first and update a matching task instead of duplicating it, and mark tasks your reply says are done. "
     "Then tell the user in one line what you added, with the date and how far off it is. If every step is already "
     "in the file, or the reply only mentions a date in passing, do nothing and stop."
@@ -1545,11 +1548,30 @@ def merge_leftovers(path, name):
     return True
 
 
+def wake_waiting(today=None):
+    """A task parked in Waiting On with a date ("from Dec 16": a cooldown, a penalty, a review window) goes back
+    to Active once that date arrives, so it shows on the Today strip. Returns how many moved."""
+    today = today or datetime.date.today()
+    moved = 0
+    for name, colour, path in files():
+        if not path.exists():
+            continue
+        for t in reversed(parse_file(name, colour, path, today)):  # bottom up, so earlier line numbers stay right
+            if t["section"] == "Waiting On" and not t["done"] and t.get("due") and t["due"] <= today.isoformat():
+                try:
+                    move_task(name, t["line"], t["raw"], "Active")
+                    moved += 1
+                except (ValueError, LookupError):
+                    pass
+    return moved
+
+
 def _sweeper():
     while True:
         try:
             while sweep_live():
                 pass
+            wake_waiting()
             for name, _, path in files():
                 if path.exists():
                     merge_leftovers(path, name)
@@ -2581,7 +2603,7 @@ function card(t, opts = {}) {
   let when = "";
   const doneTag = t.done && t.doneOn ? (() => { const n = diff(t.doneOn);
     return `<span class="donetag"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Done · ${n === 0 ? "today" : n === -1 ? "yesterday" : fmt(parse(t.doneOn))}</span>`; })() : "";
-  if (!t.done && t.due) when = `${fmt(parse(t.due))}${t.end ? "–" + fmt(parse(t.end)) : ""} · ${rel(n)}`;
+  if (!t.done && t.due) when = `${t.section === "Waiting On" && n > 0 ? "Back to Active " : ""}${fmt(parse(t.due))}${t.end ? "–" + fmt(parse(t.end)) : ""} · ${rel(n)}`;
   const extra = t.rest.replace(OWNER_STRIP, "");
   const more = [];
   if (t.since) more.push(`<li>Since ${fmt(parse(t.since))} (${-diff(t.since)} days)</li>`);
