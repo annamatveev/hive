@@ -2328,6 +2328,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   .lane-name > div { cursor: pointer; }
   .lane-name.shut { padding-top: 6px; padding-bottom: 6px; }
   .lane-cell.shut { min-height: 0; padding: 6px 10px; font-size: 12px; color: var(--faint); cursor: pointer; }
+  .lane-cell.folded.shut { padding: 6px 0; justify-content: center; }
   .lane-name .open { font-weight: 500; display: inline-block; margin-top: 4px; }
   .col-open { margin: -4px 0 10px 4px; }
   .task[draggable="true"] { cursor: grab; }
@@ -2794,8 +2795,12 @@ function render() {
         const list = all.filter(t => t.project === pr.name);
         const cell = el("div", "lane-cell" + (state.folded.has(n) ? " folded" : "") + (shut ? " shut" : ""));
         cell.dataset.lane = pr.name;
-        if (shut) { shutSummary(cell, n, list, pr.name); cell.onclick = () => toggleLane(pr.name); }
-        else if (state.folded.has(n)) { cell.textContent = list.length || ""; cell.onclick = () => toggleFold(n); }
+        if (state.folded.has(n)) {  // a folded (narrow) column only has room for one number
+          const k = list.length + laneSessions(n, list, pr.name).length;
+          cell.textContent = k || ""; if (k) cell.title = shutText(n, list, pr.name);
+          cell.onclick = () => toggleFold(n);
+        }
+        else if (shut) { shutSummary(cell, n, list, pr.name); cell.onclick = () => toggleLane(pr.name); }
         else fill(cell, n, list, { noProject: true, project: pr.name });
         if (section) dropTarget(cell, section);
         box.appendChild(cell);
@@ -2870,12 +2875,23 @@ function extraCount(name, list) {
     && (done || !list.some(t => t.project === x.project && /#live\b/.test(t.rest)))).length;
 }
 // A folded project row still says what's in each cell: tasks, plus live sessions (working / your turn / ended)
+// live session rows a project shows in a column (In progress: open ones not already on a #live card; Done: ended)
+function laneSessions(col, list, project) {
+  const done = col === "Done (last 7 days)";
+  if (col !== "In progress" && !done) return [];
+  return (DATA.sessions || []).filter(x => x.project === project && x.active === !done
+    && (done || !list.some(t => /#live\b/.test(t.rest))));
+}
+function shutText(col, list, project) {
+  const n = list.length, k = laneSessions(col, list, project).length;
+  return [n ? `${n} task${n > 1 ? "s" : ""}` : "", k ? `${k} session${k > 1 ? "s" : ""}` : ""].filter(Boolean).join(", ");
+}
 function shutSummary(cell, col, list, project) {
   const parts = [];
   if (list.length) parts.push(esc(`${list.length} task${list.length > 1 ? "s" : ""}`));
   const done = col === "Done (last 7 days)";
   if (col === "In progress" || done) {
-    const ses = (DATA.sessions || []).filter(x => x.project === project && x.active === !done);
+    const ses = laneSessions(col, list, project);
     const work = ses.filter(x => x.kind === "working").length, wait = ses.filter(x => x.kind === "waiting").length;
     if (work) parts.push(`<span class="sum-live">● ${work} working</span>`);
     if (wait) parts.push(`<span class="sum-turn">● your turn${wait > 1 ? ` (${wait})` : ""}</span>`);
